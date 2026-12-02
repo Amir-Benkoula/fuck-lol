@@ -1,149 +1,150 @@
 # Fuck LoL
 
-MOBA 5v5 en 3D : trois lanes, une jungle entre les lanes, des creeps, des objectifs. Inspiré de League of Legends, avec ses propres mécaniques. Priorité du projet : un **serveur irréprochable** (autoritatif, rejouable, testé).
+5v5 MOBA in 3D: three lanes, a jungle between the lanes, creeps and objectives. Inspired by League of Legends, with its own mechanics. The project's top priority is a **flawless server** (authoritative, replayable, tested).
 
-*Fuck LoL est un nom de travail.*
+*Fuck LoL is a working title.*
 
-## Statut
+## Status
 
-Le monorepo est initialisé. Il n'y a pas encore de code de jeu.
+The monorepo is initialized. There is no game code yet.
 
-| Existe aujourd'hui | Prévu, pas encore créé |
+| Exists today | Planned, not created yet |
 |---|---|
-| Projet Unity dans `client/` | Crates Rust du serveur (voir plus bas) |
-| Workspace Cargo vide dans `server/` | Définition des messages dans `protocol/` |
-| Dossiers `protocol/`, `content/`, `infra/` (vides) | Données de jeu dans `content/` |
-| | Docker et CI |
+| Unity project in `client/` | Server Rust crates (see below) |
+| Empty Cargo workspace in `server/` | Message definitions in `protocol/` |
+| `protocol/`, `content/`, `infra/` folders (empty) | Game data in `content/` |
+| | Docker and CI |
 
-Le suivi des tâches est dans Notion, projet « Fuck LoL - Gestion de projet », onglet Tasks. Le reste du jalon M0 : sim-core, protocole réseau, client Unity qui interpole un champion, navmesh, bot client headless, replays.
+Tasks are tracked in Notion, project "Fuck LoL - Gestion de projet", Tasks tab. Remaining M0 work: sim-core, network protocol, a Unity client that interpolates a champion, navmesh, headless bot client, replays.
 
-## Principes à respecter
+## Principles to follow
 
-Ces règles structurent tout le projet. Les enfreindre casse les replays, la sécurité ou le déterminisme.
+These rules shape the whole project. Breaking them breaks replays, security or determinism.
 
-1. **Le serveur est l'arbitre.** Le client envoie des *intentions* (« aller en X », « lancer le sort 2 sur la cible Y »), jamais un état. Le serveur valide tout : portée, cooldown, mana, collisions.
-2. **Le fog of war est appliqué par le serveur.** Il n'envoie pas les entités qu'une équipe ne voit pas. C'est la seule défense contre le maphack.
-3. **`sim-core` est pur et déterministe.** Les mêmes entrées donnent toujours le même résultat, sur n'importe quelle machine. Donc : aucune entrée/sortie, aucune horloge système, **aucun flottant** (virgule fixe), un PRNG initialisé avec un seed par match, aucune itération sur une `HashMap` (utiliser `IndexMap` ou `BTreeMap`), un seul thread, un tick fixe à 30 Hz.
-4. **Une seule source de vérité par sujet.** Les messages réseau sont définis dans `protocol/`. Les valeurs de jeu (stats, sorts, cooldowns) sont dans `content/`. Ne jamais les mettre uniquement dans Unity : le serveur ne peut pas les lire.
-5. **Le client ne décide de rien d'important.** Il affiche, capte les entrées, interpole les positions et prédit le mouvement du joueur pour que le jeu reste réactif. Le serveur corrige.
-6. **Un match = un processus serveur.** Un plantage n'affecte pas les autres matchs.
-7. **Les fichiers générés ne s'éditent jamais à la main.** On modifie la source (`protocol/`) et on régénère.
+1. **The server is the referee.** The client sends *intents* ("move to X", "cast spell 2 on target Y"), never state. The server validates everything: range, cooldown, mana, collisions.
+2. **Fog of war is enforced by the server.** It does not send entities a team cannot see. This is the only defense against maphacks.
+3. **`sim-core` is pure and deterministic.** The same inputs always produce the same result, on any machine. So: no I/O, no system clock, **no floats** (fixed-point math), a PRNG seeded per match, no iteration over a `HashMap` (use `IndexMap` or `BTreeMap`), a single thread, a fixed 30 Hz tick.
+4. **One source of truth per topic.** Network messages are defined in `protocol/`. Game values (stats, spells, cooldowns) live in `content/`. Never put them only in Unity: the server cannot read them.
+5. **The client decides nothing important.** It renders, captures input, interpolates positions and predicts the player's movement to keep the game responsive. The server corrects it.
+6. **One match = one server process.** A crash does not affect other matches.
+7. **Never edit generated files by hand.** Change the source (`protocol/`) and regenerate.
 
 ## Stack
 
-| Élément | Choix |
+| Item | Choice |
 |---|---|
-| Client | Unity 6000.6.11f1, C#, rendu URP 17.6, Input System 1.20.1 |
-| Serveur | Rust, workspace Cargo (resolver 3) |
-| Réseau | UDP avec couche fiable. Choix de la lib à valider par un prototype |
-| Sérialisation des messages | À trancher (Protobuf envisagé) |
-| Données | PostgreSQL et Redis, plus tard |
-| Déploiement | Docker, puis Kubernetes et Agones, plus tard |
-| Gestion de projet | Notion |
+| Client | Unity 6000.6.11f1, C#, URP 17.6 rendering, Input System 1.20.1 |
+| Server | Rust, Cargo workspace (resolver 3) |
+| Network | UDP with a reliability layer. Library choice to be validated with a prototype |
+| Message serialization | To be decided (Protobuf considered) |
+| Data | PostgreSQL and Redis, later |
+| Deployment | Docker, then Kubernetes and Agones, later |
+| Project management | Notion |
 
-Les décisions d'architecture sont consignées dans la page Notion « Décisions d'architecture (ADR) ». Les choix Rust, Unity et tick fixe y sont encore « Proposée ». La prédiction côté client et le transport réseau sont « À trancher ».
+Architecture decisions are recorded in the Notion page "Décisions d'architecture (ADR)". The Rust, Unity and fixed-tick choices are still "Proposée" (proposed) there. Client-side prediction and network transport are "À trancher" (to be decided).
 
-## Structure du dépôt
+## Repository structure
 
 ```
 fuck-lol/
-  client/     projet Unity (rendu, entrées, interface)
-  server/     workspace Cargo (simulation et serveur de jeu)
-  protocol/   définition des messages client <-> serveur
-  content/    données de jeu partagées
-  infra/      Docker, déploiement
+  client/     Unity project (rendering, input, UI)
+  server/     Cargo workspace (simulation and game server)
+  protocol/   client <-> server message definitions
+  content/    shared game data
+  infra/      Docker, deployment
 ```
 
 ### `client/`
 
-Projet Unity. Ouvrir ce dossier avec Unity Hub. Le client reçoit l'état du serveur, l'affiche et envoie les intentions du joueur. Il ne contient aucune règle de gameplay décisive.
+Unity project. Open this folder with Unity Hub. The client receives the server state, renders it and sends the player's intents. It contains no decisive gameplay rule.
 
 ### `server/`
 
-Workspace Cargo, aujourd'hui sans membre. Les crates prévus :
+Cargo workspace, currently without members. Planned crates:
 
-| Crate | Rôle |
+| Crate | Role |
 |---|---|
-| `sim-core` | Règles du jeu. Pur, déterministe, sans réseau |
-| `protocol` | Types Rust générés depuis `protocol/` |
-| `game-server` | Boucle de tick à 30 Hz et réseau, héberge `sim-core` |
-| `bot-client` | Client sans interface, pour les tests de charge et de désync |
-| `replay-tool` | Rejoue un match depuis son seed et ses inputs |
-| `gateway`, `matchmaker` | Services autour des matchs, plus tard |
+| `sim-core` | Game rules. Pure, deterministic, no networking |
+| `protocol` | Rust types generated from `protocol/` |
+| `game-server` | 30 Hz tick loop and networking, hosts `sim-core` |
+| `bot-client` | Headless client for load and desync tests |
+| `replay-tool` | Replays a match from its seed and inputs |
+| `gateway`, `matchmaker` | Services around matches, later |
 
-Règle de dépendance : `game-server` dépend de `sim-core`, jamais l'inverse. Pour ajouter un crate, créer son dossier dans `server/` puis l'ajouter à `members` dans `server/Cargo.toml`.
+Dependency rule: `game-server` depends on `sim-core`, never the other way around. To add a crate, create its folder in `server/` and add it to `members` in `server/Cargo.toml`.
 
 ### `protocol/`
 
-Les messages échangés sur le réseau, écrits une fois dans un format neutre. Un outil génère le code Rust (dans `server/`) et le code C# (dans `client/Assets/`).
+The messages exchanged over the network, written once in a neutral format. A tool generates the Rust code (in `server/`) and the C# code (in `client/Assets/`).
 
-- Client vers serveur : intentions (déplacement, lancer de sort).
-- Serveur vers client : snapshots d'état, événements, connexion.
+- Client to server: intents (movement, spell casts).
+- Server to client: state snapshots, events, connection.
 
 ### `content/`
 
-Les valeurs du jeu en fichiers texte (RON, TOML ou JSON) : champions, sorts, creeps, camps de jungle. Le serveur les lit pour calculer, le client pour afficher. Le navmesh exporté depuis la scène Unity ira dans `content/map/`, parce que le serveur calcule les trajets.
+Game values as text files (RON, TOML or JSON): champions, spells, creeps, jungle camps. The server reads them to compute, the client to display. The navmesh exported from the Unity scene will go in `content/map/`, because the server computes paths.
 
-`content/` est versionné avec le code serveur : un replay doit se rejouer avec les valeurs du moment du match.
+`content/` is versioned with the server code: a replay must run with the values from the time of the match.
 
 ### `infra/`
 
-`Dockerfile`, `docker-compose.yml` (serveur, PostgreSQL, Redis) et plus tard le déploiement. Les workflows de CI vont dans `.github/workflows/`, pas ici.
+`Dockerfile`, `docker-compose.yml` (server, PostgreSQL, Redis) and, later, deployment. CI workflows go in `.github/workflows/`, not here.
 
-## Démarrage
+## Getting started
 
-Prérequis :
-- Unity Hub et l'éditeur **6000.6.11f1**.
-- Rust stable via `rustup`. La version 1.91.1 a été utilisée. Le `resolver = "3"` demande Rust 1.85 ou plus.
+Prerequisites:
 
-Client : ouvrir `client/` dans Unity Hub.
+- Unity Hub and editor **6000.6.11f1**.
+- Stable Rust via `rustup`. Version 1.91.1 was used. `resolver = "3"` requires Rust 1.85 or newer.
 
-Serveur :
+Client: open `client/` in Unity Hub.
+
+Server:
 
 ```bash
 cd server
 cargo build
 ```
 
-Le workspace est vide pour l'instant, il n'y a rien à compiler.
+The workspace is empty for now, so there is nothing to build.
 
-## Replays et versions
+## Replays and versions
 
-Un replay se compose de trois éléments : le seed du hasard, la liste des inputs `(tick, joueur, commande)` et la version de la simulation. Conséquences :
+A replay has three parts: the random seed, the list of inputs `(tick, player, command)` and the simulation version. Consequences:
 
-- Chaque version publiée de `sim-core` doit rester rejouable (archiver les builds par patch).
-- Le serveur calcule un checksum de l'état tous les N ticks pour détecter un désync.
-- Un test de replay « golden » doit tourner en CI. Il échoue si une modification change le résultat.
+- Every released version of `sim-core` must stay replayable (archive builds per patch).
+- The server computes a state checksum every N ticks to detect desyncs.
+- A "golden" replay test must run in CI. It fails if a change alters the result.
 
-## Conventions de travail
+## Working conventions
 
-- `main` reste toujours stable. La protection de la branche est à configurer sur l'hébergeur.
-- Branches de travail : `feature/xxx` et `fix/xxx`.
-- Chaque pull request est relue par l'autre développeur avant le merge.
-- Une PR = un sujet, petite et testée.
-- Commits courts, à l'impératif.
-- Langue du code, des commits et des noms de branches : anglais.
+- `main` always stays stable. Branch protection must be configured on the host.
+- Working branches: `feature/xxx` and `fix/xxx`.
+- Every pull request is reviewed by the other developer before merging.
+- One PR = one topic, small and tested.
+- Short commit messages, in the imperative mood.
+- Language of code, commits and branch names: English.
 
-## Git et fichiers générés
+## Git and generated files
 
-- `client/.gitignore` exclut les dossiers générés par Unity (`Library/`, `Temp/`, `Logs/`, `UserSettings/`, fichiers `.csproj` et `.slnx`). Ne commitez jamais `Library/`, il pèse plusieurs Go.
-- Versionnez toujours les fichiers `.meta` d'Unity avec leurs assets.
-- Le `.gitignore` racine exclut les fichiers `._*` et `.DS_Store` créés par macOS.
-- Git LFS n'est pas encore configuré. À activer avant d'ajouter des assets lourds (textures, modèles, audio).
+- `client/.gitignore` excludes the folders generated by Unity (`Library/`, `Temp/`, `Logs/`, `UserSettings/`, `.csproj` and `.slnx` files). Never commit `Library/`, it weighs several GB.
+- Always commit Unity's `.meta` files together with their assets.
+- The root `.gitignore` excludes the `._*` and `.DS_Store` files created by macOS.
+- Git LFS is not configured yet. Enable it before adding heavy assets (textures, models, audio).
 
 ## Documentation
 
-La documentation vit dans Notion, projet « Fuck LoL - Gestion de projet », onglet Docs :
+The project workspace lives in Notion, project "Fuck LoL - Gestion de projet", Docs tab. It is written in French. Pages:
 
-- Vision & game design
-- Décisions d'architecture (ADR)
-- Conventions & workflow
-- Design des champions et des sorts
-- Équilibrage
-- Bugs & désyncs
-- Glossaire (tick, snapshot, désync, navmesh, etc.)
-- Infra & déploiement
-- Art & assets
-- Notes de réunion
+- "Vision & game design"
+- "Décisions d'architecture (ADR)"
+- "Conventions & workflow"
+- "Design des champions et des sorts" (champion and spell design)
+- "Équilibrage" (balancing)
+- "Bugs & désyncs"
+- "Glossaire" (glossary: tick, snapshot, desync, navmesh, etc.)
+- "Infra & déploiement"
+- "Art & assets"
+- "Notes de réunion" (meeting notes)
 
-La documentation technique qui doit évoluer avec le code (architecture, protocole réseau) est à écrire dans ce dépôt, en Markdown, et non dans Notion.
+Technical documentation that must evolve with the code (architecture, network protocol) is written in this repository, in Markdown and in English, not in Notion.

@@ -1,0 +1,18 @@
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+
+# Fichiers générés par Unity pour l'IDE
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+.vs/
+.vscode/
+.idea/

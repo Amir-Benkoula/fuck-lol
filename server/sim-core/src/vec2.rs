@@ -76,7 +76,10 @@ mod tests {
 
     #[test]
     fn move_towards_axis_aligned_step_is_exact() {
-        assert_eq!(v(0, 0).move_towards(v(100, 0), Fixed::from_int(10)), v(10, 0));
+        assert_eq!(
+            v(0, 0).move_towards(v(100, 0), Fixed::from_int(10)),
+            v(10, 0)
+        );
     }
 
     #[test]

@@ -84,21 +84,36 @@ mod tests {
     #[test]
     fn exact_arithmetic() {
         assert_eq!(Fixed::from_int(2) * Fixed::from_int(3), Fixed::from_int(6));
-        assert_eq!(Fixed::from_int(7) / Fixed::from_int(2), Fixed::from_ratio(7, 2));
-        assert_eq!(Fixed::from_int(-3) * Fixed::from_ratio(1, 2), Fixed::from_ratio(-3, 2));
+        assert_eq!(
+            Fixed::from_int(7) / Fixed::from_int(2),
+            Fixed::from_ratio(7, 2)
+        );
+        assert_eq!(
+            Fixed::from_int(-3) * Fixed::from_ratio(1, 2),
+            Fixed::from_ratio(-3, 2)
+        );
         assert_eq!(Fixed::from_int(4) - Fixed::from_int(6), -Fixed::from_int(2));
     }
 
     #[test]
     fn multiplication_rounds_toward_negative_infinity() {
-        assert_eq!(Fixed::from_raw(1) * Fixed::from_ratio(1, 2), Fixed::from_raw(0));
-        assert_eq!(Fixed::from_raw(-1) * Fixed::from_ratio(1, 2), Fixed::from_raw(-1));
+        assert_eq!(
+            Fixed::from_raw(1) * Fixed::from_ratio(1, 2),
+            Fixed::from_raw(0)
+        );
+        assert_eq!(
+            Fixed::from_raw(-1) * Fixed::from_ratio(1, 2),
+            Fixed::from_raw(-1)
+        );
     }
 
     #[test]
     fn division_truncates_toward_zero() {
         assert_eq!(Fixed::from_raw(3) / Fixed::from_int(2), Fixed::from_raw(1));
-        assert_eq!(Fixed::from_raw(-3) / Fixed::from_int(2), Fixed::from_raw(-1));
+        assert_eq!(
+            Fixed::from_raw(-3) / Fixed::from_int(2),
+            Fixed::from_raw(-1)
+        );
     }
 
     #[test]

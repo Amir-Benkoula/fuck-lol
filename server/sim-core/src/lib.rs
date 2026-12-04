@@ -10,9 +10,13 @@
 
 mod fixed;
 mod vec2;
+mod world;
 
 pub use fixed::Fixed;
 pub use vec2::Vec2;
+pub use world::{
+    Champion, Command, EntityId, MAX_MAP_SIZE, MatchConfig, PlayerId, PlayerSpawn, World,
+};
 
 /// Simulation ticks per second. Speeds are in units per second.
 pub const TICK_RATE: u32 = 30;

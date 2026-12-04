@@ -10,10 +10,12 @@
 
 mod checksum;
 mod fixed;
+mod replay;
 mod vec2;
 mod world;
 
 pub use fixed::Fixed;
+pub use replay::{PlayerCommand, Replay};
 pub use vec2::Vec2;
 pub use world::{
     Champion, Command, EntityId, MAX_MAP_SIZE, MatchConfig, PlayerId, PlayerSpawn, World,

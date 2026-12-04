@@ -23,10 +23,6 @@ impl Vec2 {
         (other - self).length()
     }
 
-    pub fn scale(self, k: Fixed) -> Vec2 {
-        Vec2::new(self.x * k, self.y * k)
-    }
-
     /// Moves at most `max_step` towards `target`. Snaps onto `target` when it is within
     /// reach, so rounding can never leave a champion next to its destination.
     pub fn move_towards(self, target: Vec2, max_step: Fixed) -> Vec2 {

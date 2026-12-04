@@ -8,6 +8,7 @@
 //! - Fixed point is Q32.32 in an `i64`: multiplication rounds toward negative infinity,
 //!   division truncates toward zero, overflow and division by zero panic.
 
+mod checksum;
 mod fixed;
 mod vec2;
 mod world;

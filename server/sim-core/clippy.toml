@@ -1,0 +1,9 @@
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "iteration order is not deterministic, use BTreeMap" },
+  { path = "std::collections::HashSet", reason = "iteration order is not deterministic, use BTreeSet" },
+]
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "sim-core must not read the clock" },
+  { path = "std::time::SystemTime::now", reason = "sim-core must not read the clock" },
+  { path = "std::thread::spawn", reason = "sim-core is single-threaded" },
+]

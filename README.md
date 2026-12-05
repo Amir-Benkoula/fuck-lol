@@ -14,8 +14,9 @@ The monorepo is initialized. The server has its first crate, `sim-core`: determi
 | `sim-core` crate in `server/` | Message definitions in `protocol/` |
 | `protocol/`, `content/`, `infra/` folders (empty) | Game data in `content/` |
 | | Docker |
+| CI for `server/` (GitHub Actions) | |
 
-Tasks are tracked in Notion, project "Fuck LoL - Gestion de projet", Tasks tab. Remaining M0 work: sim-core, network protocol, a Unity client that interpolates a champion, navmesh, headless bot client, replays.
+Tasks are tracked in Notion, project "Fuck LoL - Gestion de projet", Tasks tab. Remaining server work for M0 is described in [docs/server-roadmap.md](docs/server-roadmap.md).
 
 ## Principles to follow
 
@@ -95,7 +96,7 @@ Game values as text files (RON, TOML or JSON): champions, spells, creeps, jungle
 Prerequisites:
 
 - Unity Hub and editor **6000.6.11f1**.
-- Stable Rust via `rustup`. Version 1.91.1 was used. `resolver = "3"` requires Rust 1.85 or newer.
+- Stable Rust via `rustup`. Version 1.91.1 was used. Edition 2024 requires Rust 1.85 or newer.
 
 Client: open `client/` in Unity Hub.
 
@@ -134,7 +135,7 @@ A replay has three parts: the random seed, the list of inputs `(tick, player, co
 
 ## Documentation
 
-Server roadmap: `docs/server-roadmap.md`.
+Server roadmap: [docs/server-roadmap.md](docs/server-roadmap.md).
 
 The project workspace lives in Notion, project "Fuck LoL - Gestion de projet", Docs tab. It is written in French. Pages:
 

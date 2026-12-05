@@ -236,7 +236,6 @@ impl Vec2 {
     pub const fn new(x: Fixed, y: Fixed) -> Vec2;
     pub fn length(self) -> Fixed;
     pub fn distance(self, other: Vec2) -> Fixed;
-    pub fn scale(self, k: Fixed) -> Vec2;
     pub fn move_towards(self, target: Vec2, max_step: Fixed) -> Vec2;
 }
 // std::ops::{Add, Sub} for Vec2, Output = Vec2
@@ -292,7 +291,9 @@ Expected: compilation fails, `Vec2` is not defined.
 
 - [ ] **Step 3: Implement `Vec2`** in `server/sim-core/src/vec2.rs`
 
-`length` is `(x * x + y * y).sqrt()`. `move_towards` returns `target` when `self.distance(target) <= max_step`, otherwise `self + (target - self).scale(max_step / distance)`. The snap rule is what lets a champion land exactly on its target despite rounding. Doc comment on `length`: coordinates within `MAX_MAP_SIZE` keep `x² + y²` far below the Q32.32 limit of 2³¹.
+`length` is `(x * x + y * y).sqrt()`. `move_towards` returns `target` when `self.distance(target) <= max_step`, otherwise it moves each axis by `delta * max_step / distance` (multiply before dividing). The snap rule is what lets a champion land exactly on its target despite rounding. Doc comment on `length`: coordinates within `MAX_MAP_SIZE` keep `x² + y²` at most 2²⁹, against the Q32.32 limit of 2³¹.
+
+> Execution note (2026-12-04): the first version of this step said `self + (target - self).scale(max_step / distance)`. It failed `move_towards_axis_aligned_step_is_exact` because 10/100 is inexact in Q32.32, so the implementation multiplies before dividing and `scale` was removed as unused.
 
 - [ ] **Step 4: Run the tests and check they pass**
 

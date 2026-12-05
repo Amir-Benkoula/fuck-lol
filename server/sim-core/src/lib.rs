@@ -2,7 +2,7 @@
 //!
 //! Rules for this crate:
 //! - Standard library only, no external dependencies.
-//! - No `f32`/`f64` arithmetic.
+//! - No `f32`/`f64` (types and methods; clippy enforces it).
 //! - No `HashMap`/`HashSet` (use `BTreeMap`/`BTreeSet`).
 //! - No clock, no threads, no I/O, no `unsafe`.
 //! - Fixed point is Q32.32 in an `i64`: multiplication rounds toward negative infinity,

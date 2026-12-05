@@ -1,9 +1,16 @@
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "iteration order is not deterministic, use BTreeMap" },
   { path = "std::collections::HashSet", reason = "iteration order is not deterministic, use BTreeSet" },
+  { path = "f32", reason = "no floats in sim-core, use Fixed" },
+  { path = "f64", reason = "no floats in sim-core, use Fixed" },
+  { path = "std::hash::RandomState", reason = "randomly seeded" },
+  { path = "std::hash::DefaultHasher", reason = "algorithm may change between Rust versions" },
 ]
 disallowed-methods = [
   { path = "std::time::Instant::now", reason = "sim-core must not read the clock" },
   { path = "std::time::SystemTime::now", reason = "sim-core must not read the clock" },
   { path = "std::thread::spawn", reason = "sim-core is single-threaded" },
+  { path = "std::thread::Builder::spawn", reason = "sim-core is single-threaded" },
+  { path = "std::thread::scope", reason = "sim-core is single-threaded" },
+  { path = "std::time::SystemTime::elapsed", reason = "sim-core must not read the clock" },
 ]

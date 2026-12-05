@@ -16,7 +16,7 @@ pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 impl World {
-    /// Fingerprint of the whole match state, equal for equal states on every machine.
+    /// Fingerprint of the match's dynamic state (tick and champions), equal for equal states on every machine. `map_size` comes from the config and is not hashed.
     pub fn checksum(&self) -> u64 {
         let mut buf = Vec::new();
         buf.extend_from_slice(&self.tick.to_le_bytes());

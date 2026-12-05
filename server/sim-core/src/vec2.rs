@@ -14,7 +14,7 @@ impl Vec2 {
         Vec2 { x, y }
     }
 
-    /// Coordinates within `MAX_MAP_SIZE` keep `x² + y²` far below the Q32.32 limit of 2³¹.
+    /// Coordinates within `MAX_MAP_SIZE` (16 384) keep `x² + y²` at most 2²⁹, against the Q32.32 limit of 2³¹: raising `MAX_MAP_SIZE` above 32 767 would overflow here.
     pub fn length(self) -> Fixed {
         (self.x * self.x + self.y * self.y).sqrt()
     }

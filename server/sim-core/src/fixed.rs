@@ -130,6 +130,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "overflow")]
+    fn addition_overflow_panics() {
+        let _ = Fixed::from_raw(i64::MAX) + Fixed::from_raw(1);
+    }
+
+    #[test]
     #[should_panic(expected = "negative")]
     fn sqrt_of_negative_panics() {
         let _ = Fixed::from_int(-1).sqrt();

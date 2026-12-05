@@ -249,6 +249,43 @@ mod tests {
     }
 
     #[test]
+    fn last_command_wins_in_a_large_interleaved_batch() {
+        let mut c = config();
+        c.players.push(PlayerSpawn {
+            player: 3,
+            position: v(100, 100),
+        });
+        let mut w = World::new(&c);
+        let batch: Vec<_> = (0..66)
+            .map(|i| (1 + (i % 3) as u8, Command::MoveTo(v(i, 0))))
+            .collect();
+        w.step(&batch);
+        for (player, last_i) in [(1, 63), (2, 64), (3, 65)] {
+            assert_eq!(
+                w.champion_of(player).unwrap().move_target,
+                Some(v(last_i, 0))
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_corner_target_on_the_largest_map_does_not_overflow() {
+        let mut c = config();
+        c.map_size = v(MAX_MAP_SIZE, MAX_MAP_SIZE);
+        let mut w = World::new(&c);
+        let huge = Fixed::from_raw(i64::MAX);
+        w.step(&[(1, Command::MoveTo(Vec2::new(huge, huge)))]);
+        for _ in 0..30 {
+            w.step(&[]);
+        }
+        let champion = w.champion_of(1).unwrap();
+        assert_eq!(champion.move_target, Some(v(MAX_MAP_SIZE, MAX_MAP_SIZE)));
+        let (x, y) = (champion.position.x, champion.position.y);
+        let max = Fixed::from_int(MAX_MAP_SIZE);
+        assert!(x >= Fixed::ZERO && x <= max && y >= Fixed::ZERO && y <= max);
+    }
+
+    #[test]
     #[should_panic(expected = "champion speed")]
     fn zero_speed_is_rejected() {
         let mut c = config();

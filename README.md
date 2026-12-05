@@ -6,16 +6,17 @@
 
 ## Status
 
-The monorepo is initialized. There is no game code yet.
+The monorepo is initialized. The server has its first crate, `sim-core`: deterministic movement, state checksum and replays.
 
 | Exists today | Planned, not created yet |
 |---|---|
 | Unity project in `client/` | Server Rust crates (see below) |
-| Empty Cargo workspace in `server/` | Message definitions in `protocol/` |
+| `sim-core` crate in `server/` | Message definitions in `protocol/` |
 | `protocol/`, `content/`, `infra/` folders (empty) | Game data in `content/` |
-| | Docker and CI |
+| | Docker |
+| CI for `server/` (GitHub Actions) | |
 
-Tasks are tracked in Notion, project "Fuck LoL - Gestion de projet", Tasks tab. Remaining M0 work: sim-core, network protocol, a Unity client that interpolates a champion, navmesh, headless bot client, replays.
+Tasks are tracked in Notion, project "Fuck LoL - Gestion de projet", Tasks tab. Remaining server work for M0 is described in [docs/server-roadmap.md](docs/server-roadmap.md).
 
 ## Principles to follow
 
@@ -60,7 +61,7 @@ Unity project. Open this folder with Unity Hub. The client receives the server s
 
 ### `server/`
 
-Cargo workspace, currently without members. Planned crates:
+Cargo workspace. `sim-core` exists, the other crates are planned:
 
 | Crate | Role |
 |---|---|
@@ -95,7 +96,7 @@ Game values as text files (RON, TOML or JSON): champions, spells, creeps, jungle
 Prerequisites:
 
 - Unity Hub and editor **6000.6.11f1**.
-- Stable Rust via `rustup`. Version 1.91.1 was used. `resolver = "3"` requires Rust 1.85 or newer.
+- Stable Rust via `rustup`. Version 1.91.1 was used. Edition 2024 requires Rust 1.85 or newer.
 
 Client: open `client/` in Unity Hub.
 
@@ -103,10 +104,10 @@ Server:
 
 ```bash
 cd server
-cargo build
+cargo test
 ```
 
-The workspace is empty for now, so there is nothing to build.
+`cargo test --release` must pass with the same golden checksum.
 
 ## Replays and versions
 
@@ -133,6 +134,8 @@ A replay has three parts: the random seed, the list of inputs `(tick, player, co
 - Git LFS is not configured yet. Enable it before adding heavy assets (textures, models, audio).
 
 ## Documentation
+
+Server roadmap: [docs/server-roadmap.md](docs/server-roadmap.md).
 
 The project workspace lives in Notion, project "Fuck LoL - Gestion de projet", Docs tab. It is written in French. Pages:
 

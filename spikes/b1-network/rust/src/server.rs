@@ -37,7 +37,8 @@ pub struct ServerReport {
     /// Inputs applied.
     pub inputs: u64,
     /// True while every applied input had `client_seq` = the previous applied one + 1, from 1.
-    /// The apply rule enforces this, so it can only turn false through a server bug.
+    /// Computed when an input is applied. It stays true under the current apply rule and would
+    /// catch a change to that rule.
     pub in_order: bool,
     /// Inputs skipped because their `client_seq` was already applied (expected under redundancy).
     pub duplicates: u64,
@@ -450,6 +451,7 @@ impl Server {
                 self.report.duplicates += 1;
             } else if input.client_seq == slot.last_applied.wrapping_add(1) {
                 // Commands are counted, not used: they do not steer champions.
+                self.report.in_order &= input.client_seq == slot.last_applied.wrapping_add(1);
                 slot.last_applied = input.client_seq;
                 self.report.inputs += 1;
             }

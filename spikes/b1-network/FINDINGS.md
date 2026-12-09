@@ -285,7 +285,7 @@ What they pull in (`libc`, `cfg-if`, `bitflags`, `nix`, `objc2`, `block2`, `disp
 
 ### Deviations and limits
 
-- `in_order` can only turn false through a server bug: the apply rule already enforces the order, so the flag restates it.
+- `in_order` is computed when an input is applied. It stays true under the current apply rule and would catch a change to that rule.
 - The server sends the first snapshot in the same tick that confirms the slot, not one tick later: this removes a wait and breaks no rule.
 - A `hello` is also required to be exactly 1,200 B from a known slot's address (it counts under the cookie reason), so that a `welcome` is never larger than the `hello` that causes it.
 - `oversized_fields_are_dropped` covers the server's fields (name, commands, inputs per datagram, `client_seq` 0, `protocol_version`). The `Champion` with `owner` 256 is a client-side check (Tasks 3b and 4).

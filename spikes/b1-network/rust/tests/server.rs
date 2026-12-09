@@ -335,9 +335,9 @@ fn server_full_ignores_extra_hello() {
     let mut clients: Vec<Client> = (1..=11).map(Client::new).collect();
     let extra = clients.pop().unwrap();
     for c in &mut clients {
-        c.pending(&mut rig);
+        c.connect(&mut rig);
     }
-    assert_eq!(rig.r().pending_slots, MAX_SLOTS);
+    assert_eq!(rig.r().confirmed_slots, MAX_SLOTS);
     let replies = rig.r().challenge_replies;
 
     // The 11th gets no reply.
@@ -351,8 +351,13 @@ fn server_full_ignores_extra_hello() {
     rig.deliver(&clients[0].sock, &hello);
     assert_eq!(rig.r().dropped_cookie, 2);
     assert_eq!(rig.r().challenge_replies, replies);
-    assert_eq!(rig.r().pending_slots, MAX_SLOTS);
     assert_eq!(rig.r().slots_disconnected + rig.r().slots_timed_out, 0);
+
+    // The first 10 keep playing: one explicit tick sends each of them one snapshot.
+    let snaps = rig.r().snapshots_sent;
+    rig.tick();
+    assert_eq!(rig.r().snapshots_sent, snaps + MAX_SLOTS as u64);
+    assert_eq!(rig.r().confirmed_slots, MAX_SLOTS);
 }
 
 // ---- checks on receive ----

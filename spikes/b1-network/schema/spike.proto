@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package netspike;
+
+option csharp_namespace = "NetSpike.Proto";
+
+// One per client tick (30 Hz).
+message ClientDatagram {
+  fixed32 protocol_id   = 1;   // constant, never 0
+  fixed64 cookie        = 2;   // 0 until the challenge reply arrives
+  fixed64 client_nonce  = 3;   // random per connection attempt; sent with hello
+  Hello   hello         = 4;   // in every datagram until Welcome arrives
+  repeated Input inputs = 5;   // every unacked input, oldest first
+  uint64  snapshot_ack  = 6;   // newest tick received
+  Ping    ping          = 7;   // about once per second
+  bool    disconnect    = 8;   // set in 5 datagrams on close
+  bytes   padding       = 15;  // with hello: makes the datagram exactly 1,200 B
+}
+
+// One per server tick (30 Hz) per confirmed slot. A pending slot gets only welcome datagrams.
+// The challenge reply holds fields 1, 2 and 8 only.
+message ServerDatagram {
+  fixed32  protocol_id  = 1;
+  fixed64  cookie       = 2;
+  Welcome  welcome      = 3;   // pending slot only: one datagram per tick in which a hello arrived
+  uint32   input_ack    = 4;   // highest client_seq applied
+  Snapshot snapshot     = 5;   // confirmed slot only; newest only, never resent
+  Pong     pong         = 6;   // answer to the newest ping
+  bool     disconnect   = 7;   // set in 5 datagrams on close
+  fixed64  client_nonce = 8;   // challenge reply only: echoes the client's nonce
+  bytes    padding      = 15;  // with welcome: makes the datagram exactly 1,200 B
+}
+
+message Hello    { uint32 protocol_version = 1; string player_name = 2; }
+message Welcome  { uint32 player_id = 1; uint32 tick_rate = 2; }
+message Input    { uint32 client_seq = 1; repeated Command commands = 2; }
+message Command  { oneof kind { MoveTo move_to = 1; Stop stop = 2; } }
+message MoveTo   { sfixed64 x_raw = 1; sfixed64 y_raw = 2; }
+message Stop     {}
+message Snapshot { uint64 tick = 1; repeated Champion champions = 2; }
+message Champion { uint32 id = 1; uint32 owner = 2; sfixed64 x_raw = 3; sfixed64 y_raw = 4; Point target = 5; }
+message Point    { sfixed64 x_raw = 1; sfixed64 y_raw = 2; }
+message Ping     { uint64 sent_at = 1; }
+message Pong     { uint64 sent_at = 1; }

@@ -252,3 +252,42 @@ No IL2CPP build was made: Unity is outside this task and nothing goes into `clie
 ### State at the end of the task
 
 Serialization interop is proven in both directions, byte for byte, with Protobuf. The fallback to FlatBuffers is not needed. Open for later: IL2CPP stripping (B2). Tasks 3, 3b and 4 build on `net-spike` (Rust types) and `NetSpike` (C# types).
+
+## Task 3: server side of the transport
+
+### What was built
+
+`net-spike` now holds `Server` (`rust/src/server.rs`), with the public constants (`PROTOCOL_ID` 0xC0FF_EE01, `PROTOCOL_VERSION` 1, `TICK_RATE` 30, `MAX_DATAGRAM` 1,200 and the caps) in `rust/src/lib.rs`, and a thin `server` binary (`rust/src/bin/server.rs`).
+
+- Handshake: stateless SipHash-2-4 cookie (random 128-bit secret, rotated every 120 s, previous secret valid one more period, both replaced after a jump of two periods or more), 23 B challenge reply, pending slot with one padded `welcome` per tick in which a `hello` arrived, confirmation by the first datagram without `hello`. 10 slots.
+- Receive checks in the order of `TRANSPORT.md` (size, decode, `protocol_id`, address and cookie, caps), each drop counted per reason and never answered. Inputs apply as the run starting at `last_applied + 1`; duplicates are counted.
+- Each tick: drain the socket (64 KiB buffer; 64 receive errors in a row end the drain for that tick), expire slots after 5 s, move the 10 simulated champions one step towards their targets, send `welcome` or snapshot datagrams. `close` sends 5 disconnect datagrams to every slot.
+- The server binary schedules ticks from one `Instant`, and prints the `SUMMARY` line after Ctrl-C.
+
+### Tests
+
+`rust/tests/server.rs`: the 21 tests of the plan, driven by raw UDP sockets and a `now` passed to `tick`, with no sleeping for protocol durations. On macOS loopback delivery is asynchronous, so each test ticks until the report's `datagrams_read` catches up (bounded to 2 s). `cargo test` passes (21 server tests, 4 codec tests), stable over 9 runs, in about 0.1 s.
+
+### Receive buffer obtained
+
+1,048,576 bytes on this machine (macOS), as requested.
+
+### Dependencies
+
+| Crate | Version | License |
+|---|---|---|
+| `siphasher` | =1.0.4 | MIT OR Apache-2.0 |
+| `getrandom` | =0.4.4 | MIT OR Apache-2.0 |
+| `socket2` | =0.6.5 | MIT OR Apache-2.0 |
+| `ctrlc` | =3.5.4 | MIT OR Apache-2.0 |
+
+What they pull in (`libc`, `cfg-if`, `bitflags`, `nix`, `objc2`, `block2`, `dispatch2`, `cfg_aliases`, `r-efi`, `windows-sys`, `rustix`, `linux-raw-sys`) is MIT, Apache-2.0, Zlib or dual with one of them. `r-efi` also offers LGPL-2.1-or-later as an alternative; MIT is chosen, and it only builds for UEFI targets.
+
+### Deviations and limits
+
+- `in_order` can only turn false through a server bug: the apply rule already enforces the order, so the flag restates it.
+- The server sends the first snapshot in the same tick that confirms the slot, not one tick later: this removes a wait and breaks no rule.
+- A `hello` is also required to be exactly 1,200 B from a known slot's address (it counts under the cookie reason), so that a `welcome` is never larger than the `hello` that causes it.
+- `oversized_fields_are_dropped` covers the server's fields (name, commands, inputs per datagram, `client_seq` 0, `protocol_version`). The `Champion` with `owner` 256 is a client-side check (Tasks 3b and 4).
+- `receive_loop_drains_all_datagrams` cannot see the server's queue, so it checks that 500 datagrams are all read in far fewer than 500 productive ticks, not that one tick reads all of them.
+- A `hello` with cookie 0 gets its challenge reply before the caps are checked (the order in `TRANSPORT.md`), so an oversized name still gets a 23 B reply.

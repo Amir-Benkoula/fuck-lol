@@ -7,7 +7,11 @@ edition = "2021"
 [workspace]
 
 [dependencies]
+ctrlc = "=3.5.4"
+getrandom = "=0.4.4"
 prost = "=0.14.6"
+siphasher = "=1.0.4"
+socket2 = "=0.6.5"
 
 [build-dependencies]
 prost-build = "=0.14.6"

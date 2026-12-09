@@ -23,6 +23,14 @@ Prototypes for the UDP transport between the Rust server and the Unity C# client
   protoc -I schema --csharp_out=csharp/NetSpike/Generated schema/spike.proto
   ```
 
+## Run the server
+
+```sh
+(cd rust && cargo run --bin server -- --bind 127.0.0.1:7777)
+```
+
+It ticks at 30 Hz, prints the receive buffer it obtained and one line per slot event, and on Ctrl-C closes every slot and prints the `SUMMARY role=server ...` line.
+
 ## Run the tests
 
 ```sh

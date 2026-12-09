@@ -12,7 +12,12 @@
 
 ## Global Constraints
 
-- Time box: 2 working days. At the end of the box, record the state in `FINDINGS.md` and stop, even if a task is unfinished. "No candidate meets the requirements, here is why" is a valid outcome.
+- Time box: 2 working days, extended on 2026-12-09 when the custom transport layer was chosen. Task 1 estimated that layer at 4 to 8 person-days for both languages with tests. At the end of each task, record the state in `FINDINGS.md`. "No candidate meets the requirements, here is why" is a valid outcome.
+- Nothing may slow packet delivery during play (Amir, 2026-12-09). Every transport choice states its latency cost: none, connection time only, or per packet. A choice with a per-packet cost is not taken; it goes to the open questions for Amir. Per-packet costs include:
+  - waiting on an acknowledgement or a resend timer before a message can be used;
+  - holding later messages behind a lost one;
+  - delaying or batching sends;
+  - throttling below the 30 Hz send rate.
 - Spike code lives only in `spikes/b1-network/`. Nothing is added to `server/`, `client/` or `sim-core`.
 - Hard requirement: the chosen serialization and transport must each have a maintained C# implementation usable in Unity (netstandard2.1, works under IL2CPP, no `System.Reflection.Emit` at runtime), even though the client is paused.
 - Same wire format on both sides, proven at byte level by the spike. No "almost compatible" port.
@@ -57,6 +62,11 @@ Excluded: LiteNetLib (no compatible Rust implementation), QUIC (no Unity support
 
 Prototype order: the best-ranked candidate of each list after Task 1. If it fails a hard requirement inside its task, switch once to the next one.
 
+**Decision (Amir, 2026-12-09):**
+- Serialization: Protobuf.
+- Transport: our own custom UDP layer, written in Rust and in C#, with the packet envelope described in the same Protobuf schema as the messages. KCP (a vendored kcp2k plus our Rust framing) stays the documented fallback.
+- Next: Task 1b derives the layer's checklist from KCP. Tasks 2 to 4 are updated from that checklist before Task 2 starts.
+
 ## Spike messages
 
 Defined in the schema, mirroring `sim-core` types without depending on the crate:
@@ -94,6 +104,33 @@ Channels: `Hello`, `Welcome`, `Input` reliable and ordered; `Snapshot`, `Ping`, 
 - [ ] **Step 1:** For every candidate above, fill one row with: latest release and date, signs of maintenance (recent commits, open issues answered), license, Unity status (netstandard2.1, IL2CPP, mobile), wire-compatibility evidence between the Rust and C# implementations, reliable and unreliable channels, fragmentation and MTU handling, encryption options. Each claim carries a source link.
 - [ ] **Step 2:** Rank the candidates against the Global Constraints and write the prototype order with one sentence of reasoning each. A candidate that fails a hard requirement is marked excluded, with the reason.
 - [ ] **Step 3:** Commit: `Add network spike findings: candidates and shortlist`
+
+### Task 1b: Custom transport checklist learned from KCP (no code)
+
+KCP has met most reliability problems in many shipped games. This task turns its experience into the checklist our layer is built and tested against. The design is already set:
+- every datagram from the client repeats the inputs the server has not acknowledged yet;
+- snapshots, pings and pongs are never resent, and the newest snapshot wins;
+- `Hello` is repeated until `Welcome` arrives;
+- the server applies inputs in `client_seq` order and drops duplicates.
+
+**Files:** Create `spikes/b1-network/TRANSPORT.md`.
+
+- [ ] **Step 1:** List every mechanism of two sources, each with the risk it covers and a source link to the file and line, at a pinned commit:
+  - the KCP core: upstream `ikcp.c`, and kcp2k's `Kcp.cs` port at commit 66efda6;
+  - kcp2k's connection layer: handshake, cookie, channels, ping, timeout, dead link, disconnect, queue limits, input validation.
+- [ ] **Step 2:** For each mechanism, record:
+  - our choice: copy it, do it differently, or not needed, with the reason;
+  - its latency cost: none, connection time only, or per packet;
+  - the test that will prove it in Tasks 3 and 4.
+- [ ] **Step 3:** List the risks that KCP and kcp2k do not cover, from three sources:
+  - kcp2k's open issues and pull requests, as known gaps;
+  - what ENet covers that KCP does not;
+  - the attacks a public UDP game server meets: spoofed source addresses, amplification, connection floods, replayed packets, oversized or malformed datagrams.
+
+  For each risk, give our choice, or mark it deferred with the reason. Encryption and real connect tokens are out of B1.
+- [ ] **Step 4:** Define the packet envelope: every field each datagram carries, its type in the Protobuf schema, and the bytes it adds. Examples of fields: protocol id, connection cookie, packet sequence, ack and ack bitfield, messages. Check that a 10-champion snapshot plus the envelope fits in 1,200 bytes.
+- [ ] **Step 5:** List the open questions for Amir: choices with a latency cost, and anything the sources do not settle.
+- [ ] **Step 6:** Commit: `Add the custom transport checklist learned from KCP`
 
 ### Task 2: Serialization interop
 

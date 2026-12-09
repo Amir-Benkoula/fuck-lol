@@ -559,16 +559,10 @@ fn receive_loop_drains_all_datagrams() {
     for _ in 0..500 {
         rig.send(&c.sock, &noise);
     }
-    // Ticks that read something: a drain that read one datagram per tick would need 500.
-    let (mut productive, deadline) = (0, Instant::now() + Duration::from_secs(2));
-    while rig.r().datagrams_read < 500 {
-        assert!(Instant::now() < deadline, "not all 500 datagrams were read within 2 s");
-        let before = rig.r().datagrams_read;
-        rig.tick();
-        productive += (rig.r().datagrams_read > before) as u32;
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(productive < 250, "{productive} ticks were needed");
+    // Waits for loopback delivery (not a protocol duration), then one tick must read them all.
+    std::thread::sleep(Duration::from_millis(200));
+    rig.tick();
+    assert_eq!(rig.r().datagrams_read, 500);
     assert_eq!(rig.r().dropped_protocol_id, 500);
     assert_eq!(rig.r().recv_errors, 0);
 }

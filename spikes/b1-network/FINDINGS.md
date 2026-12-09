@@ -289,5 +289,4 @@ What they pull in (`libc`, `cfg-if`, `bitflags`, `nix`, `objc2`, `block2`, `disp
 - The server sends the first snapshot in the same tick that confirms the slot, not one tick later: this removes a wait and breaks no rule.
 - A `hello` is also required to be exactly 1,200 B from a known slot's address (it counts under the cookie reason), so that a `welcome` is never larger than the `hello` that causes it.
 - `oversized_fields_are_dropped` covers the server's fields (name, commands, inputs per datagram, `client_seq` 0, `protocol_version`). The `Champion` with `owner` 256 is a client-side check (Tasks 3b and 4).
-- `receive_loop_drains_all_datagrams` cannot see the server's queue, so it checks that 500 datagrams are all read in far fewer than 500 productive ticks, not that one tick reads all of them.
 - A `hello` with cookie 0 gets its challenge reply before the caps are checked (the order in `TRANSPORT.md`), so an oversized name still gets a 23 B reply.

@@ -1,0 +1,196 @@
+# Network spike (B1): findings
+
+Goal: pick the message serialization and the UDP transport between the Rust server and the Unity client.
+Checked on 2026-12-09. Plan: [network-spike-b1](../../docs/superpowers/plans/2026-12-05-network-spike-b1.md).
+
+Rules for this file: every claim has a link; "not found" means I searched and found nothing (the search is named); text marked "derived" or "estimate" is my own reasoning, not a source. Dates are YYYY-MM-DD.
+
+## Transport candidates
+
+Excluded before research (not re-checked): LiteNetLib, QUIC, renet. I found no evidence against those reasons.
+
+| Criterion | KCP (kcp2k on C#, we write the Rust side) | ENet (stock ENet on Rust, binding to be chosen for C#) | Custom layer |
+|---|---|---|---|
+| Latest release and date | kcp2k: no releases or tags; last commit 66efda6 on 2024-10-12; `VERSION.txt` says V1.41 (2024-04-28) [kcp2k-repo] [kcp2k-version]. Rust `kcp` 0.6.0 (2025-06-11) [kcp-crate] | Rust: `rusty_enet` 0.4.1 (2026-11-01) [rusty-rel]; `enet` 0.3.0 (2022-03-30) [enet-crate]; `enet-sys` 1.0.5 (2026-03-16) [enet-sys-crate]. C#: ENet-CSharp tag 2.5.3 (2025-07-03), NuGet only to 2.4.8 [encs-tags] [encs-nuget]. Upstream ENet v1.3.18 (2024-04-15) [enet-tags] | N/A (ours) |
+| Maintenance signs | kcp2k: no commit for 26 months; Mirror's embedded copy last changed 2024-10-12 too; 25 open issues; #67 open since 2025-05-26 with 0 comments; PR #68 opened 2026-12-03, 0 comments [kcp2k-repo] [kcp2k-issues] [mirror-kcp2k-log]. Mirror itself is active (push 2026-11-18) [mirror-repo]. Rust `kcp`: last commit 2025-06-11, 2 open issues [kcp-crate] | `rusty_enet`: 3 open issues, 0.4.0 to 0.4.1 gap of 6 months [rusty-rel] [rusty-issues]. `enet` crate: "passively-maintained", last push 2022-06-11 [enet-rs]. `enet-sys`: pushed 2026-03-16 [enet-sys-repo]. ENet-CSharp: not archived, last push 2025-07-03, 0 open issues; its fork README says it was once archived [encs-repo] [sg-encs]. Upstream ENet: commit 2026-06-23, 103 open issues [enet-repo] | N/A (ours) |
+| License | kcp2k MIT [kcp2k-repo]; `kcp` MIT [kcp-crate] | `rusty_enet` MIT; `enet` Apache-2.0 OR MIT; `enet-sys` MIT; ENet-CSharp MIT; ENet MIT [rusty-rel] [enet-crate] [enet-sys-crate] [encs-repo] [enet-repo] | N/A (ours) |
+| Unity status | kcp2k: pure C#, no native plugin. README says "works perfectly with Unity" via Mirror's KcpTransport; Mirror docs: all platforms except WebGL [kcp2k-readme] [mirror-kcp-docs]. netstandard2.1 / IL2CPP / mobile: not found (searched kcp2k README, repo tree, Mirror docs); the repo has no csproj, Mirror ships it as source with an asmdef [kcp2k-tree] [mirror-asmdef] | Native plugin needed on every platform. ENet-CSharp: csproj targets netstandard2.1; native libs prebuilt only for Windows, Linux, macOS x64; Android and iOS built by us (iOS: static `libenet.a`, `__Internal`) [encs-csproj] [encs-readme] [encs-ios]. IL2CPP: not found (no IL2CPP text, no `MonoPInvokeCallback` in `ENet.cs`) [encs-cs] | N/A (ours) |
+| Wire-compatibility evidence (exact pair) | Pair: kcp2k V1.41 (C#) with Rust `kcp` 0.6.0 plus framing we write. No published Rust crate speaks kcp2k's framing: `kcp2k-rust` 1.0.7 diverges (see note), `kcp`, `tokio_kcp`, `kcp-rs`, `kcp-io` are plain KCP [kcp2k-rust-common] [tokio-kcp]. Third-party proof that kcp2k is not raw KCP: issue #37 (a Go port exists) [kcp2k-issues]. Both kcp2k's `Kcp.cs` and `kcp` are translations of `kcp.c` (24-byte header on both) [kcp2k-readme] [kcp-readme] [kcp-rs-src]. Same bytes: not proven, Task 3 and 4 must prove | Pair A: `rusty_enet` 0.4.x (transpile of ENet 1.3.18, commit 2662c0d) with ENet-CSharp 2.5.3: not compatible, see note. Pair B: `rusty_enet` or `enet`/`enet-sys` (vendors lsalzman/enet) with a thin P/Invoke wrapper of ours over stock ENet: compatible by construction (same C protocol code), but no maintained C# wrapper of stock ENet exists. No interop test between `rusty_enet` and C ENet: not found (searched repo tree, CI, issues) [rusty-readme] [enet-sys-mod] [rusty-tree] | we write it |
+| Reliable and unreliable channels | Reliable ordered: KCP, via channel byte 1. Unreliable: raw datagram, channel byte 2, not sequenced, no resend, no dedup. Receiver calls `OnData` directly; a late snapshot is delivered. Review Focus 3 must be done by our `tick` check [kcp2k-peer] [kcp2k-channel] | Up to 255 channels. Reliable ordered per channel. Unreliable is sequenced: ENet drops an unreliable packet whose sequence number is not newer than the last on that channel (`peer.c` discards it); `UNSEQUENCED` flag is the opt-out. This gives Review Focus 3 for free [enet-peer-c] [enet-h] | we write it |
+| Fragmentation and MTU | Reliable: KCP fragments (max 255 fragments; max message about `(MTU-24-5)*(rcv_wnd-1)-1`). Unreliable: no fragmentation, max `MTU-6`. Default MTU 1200 [kcp2k-peer] [kcp2k-kcpcs]. Overhead: reliable 5+24 = 29 B per datagram plus 1 B message type; unreliable 5+1 = 6 B. A 1,200 B datagram carries at most 1,194 B of snapshot (derived) | Reliable and unreliable messages are fragmented by ENet; unreliable fragments need the `UNRELIABLE_FRAGMENT` flag. Upstream default MTU 1392, min 576, max 4096; we would set 1200. Overhead per datagram: header 4 B (peer id + sent time) plus command 8 B for unreliable (6 B for reliable) [enet-h] [enet-protocol-h]. Payload of one unreliable packet at MTU 1200: at most 1,188 B (derived) | we write it |
+| Encryption options | None in kcp2k. Mirror has a separate `Encryption` transport wrapper, not usable outside Mirror [mirror-enc] | None in ENet (README says encryption is left to the application). Optional CRC32 checksum and range-coder compression exist [rusty-readme] [rusty-tree] | we write it (out of scope for B1) |
+| Disconnect detection (Review Focus 5) | `KcpConfig.Timeout` default 10,000 ms; ping every 1,000 ms (constant `PING_INTERVAL`, not configurable); any received message resets the timer; plus `dead_link` after 20 resends. Disconnect is 5 unreliable datagrams. Timeout is a runtime config on the C# side; we write the Rust side, so 5 s or less is feasible on both sides (for example 4,000 ms) [kcp2k-config] [kcp2k-peer] | `enet_peer_timeout(limit, min, max)` and `enet_peer_ping_interval`; defaults 32 / 5,000 ms / 30,000 ms, ping 500 ms. A silent peer times out once an unacked reliable command is older than `max`, or older than `min` with the resend limit reached. To get 5 s or less set `min` and `max` below 5,000. Available in upstream C and in `rusty_enet` (`Peer::set_timeout`, `set_ping_interval`) [enet-h] [enet-protocol-c] [enet-peer-c] [rusty-peer] | we write it |
+
+[kcp2k-repo]: https://github.com/MirrorNetworking/kcp2k
+[kcp2k-readme]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/README.md
+[kcp2k-version]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/VERSION.txt
+[kcp2k-tree]: https://github.com/MirrorNetworking/kcp2k/tree/66efda6/kcp2k/kcp2k
+[kcp2k-issues]: https://github.com/MirrorNetworking/kcp2k/issues/37
+[kcp2k-peer]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpPeer.cs
+[kcp2k-channel]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpChannel.cs
+[kcp2k-config]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpConfig.cs
+[kcp2k-kcpcs]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/kcp/Kcp.cs
+[mirror-repo]: https://github.com/MirrorNetworking/Mirror
+[mirror-kcp2k-log]: https://github.com/MirrorNetworking/Mirror/commits/master/Assets/Mirror/Transports/KCP/kcp2k
+[mirror-kcp-docs]: https://mirror-networking.gitbook.io/docs/manual/transports/kcp-transport
+[mirror-asmdef]: https://github.com/MirrorNetworking/Mirror/blob/master/Assets/Mirror/Transports/KCP/kcp2k/KCP.asmdef
+[mirror-enc]: https://github.com/MirrorNetworking/Mirror/tree/master/Assets/Mirror/Transports/Encryption
+[kcp-crate]: https://crates.io/api/v1/crates/kcp
+[kcp-readme]: https://github.com/Matrix-Zhang/kcp/blob/v0.6.0/README.md
+[kcp-rs-src]: https://github.com/Matrix-Zhang/kcp/blob/v0.6.0/src/kcp.rs
+[tokio-kcp]: https://crates.io/api/v1/crates/tokio_kcp
+[kcp2k-rust-common]: https://github.com/xintujing/kcp2k-rust/blob/114bcbc/src/kcp2k_common.rs
+[rusty-readme]: https://github.com/jabuwu/rusty_enet/blob/0.4.1/README.md
+[rusty-rel]: https://crates.io/api/v1/crates/rusty_enet
+[rusty-issues]: https://github.com/jabuwu/rusty_enet/issues
+[rusty-tree]: https://github.com/jabuwu/rusty_enet/tree/0.4.1
+[rusty-peer]: https://github.com/jabuwu/rusty_enet/blob/0.4.1/src/peer.rs
+[enet-crate]: https://crates.io/api/v1/crates/enet
+[enet-rs]: https://github.com/futile/enet-rs
+[enet-sys-crate]: https://crates.io/api/v1/crates/enet-sys
+[enet-sys-repo]: https://github.com/ruabmbua/enet-sys
+[enet-sys-mod]: https://github.com/ruabmbua/enet-sys/blob/master/.gitmodules
+[encs-repo]: https://github.com/nxrighthere/ENet-CSharp
+[encs-tags]: https://github.com/nxrighthere/ENet-CSharp/tags
+[encs-nuget]: https://www.nuget.org/packages/ENet-CSharp
+[encs-readme]: https://github.com/nxrighthere/ENet-CSharp/blob/2.5.3/README.md
+[encs-csproj]: https://github.com/nxrighthere/ENet-CSharp/blob/2.5.3/Source/Managed/ENet-CSharp.csproj
+[encs-ios]: https://github.com/nxrighthere/ENet-CSharp/blob/2.5.3/Source/Native/build-ios.sh
+[encs-cs]: https://github.com/nxrighthere/ENet-CSharp/blob/2.5.3/Source/Managed/ENet.cs
+[sg-encs]: https://github.com/SoftwareGuy/ENet-CSharp
+[enet-repo]: https://github.com/lsalzman/enet
+[enet-tags]: https://github.com/lsalzman/enet/tags
+[enet-h]: https://github.com/lsalzman/enet/blob/v1.3.18/include/enet/enet.h
+[enet-protocol-h]: https://github.com/lsalzman/enet/blob/v1.3.18/include/enet/protocol.h
+[enet-protocol-c]: https://github.com/lsalzman/enet/blob/v1.3.18/protocol.c
+[enet-peer-c]: https://github.com/lsalzman/enet/blob/v1.3.18/peer.c
+
+### KCP: what kcp2k adds on top of raw KCP
+
+Source: kcp2k at 66efda6 ([KcpPeer.cs][kcp2k-peer], [KcpHeader.cs][kcp2k-header], [KcpChannel.cs][kcp2k-channel], [KcpConfig.cs][kcp2k-config], [KcpServerConnection.cs][kcp2k-conn], [KcpClient.cs][kcp2k-client], [Utils.cs][kcp2k-utils]). Integers are little-endian.
+
+- **Datagram layout:** `[channel: 1 B][cookie: u32][payload]`. Channel is `1` reliable or `2` unreliable. The cookie is in every datagram, both directions.
+- **Reliable payload:** a normal KCP segment stream (24 B KCP header, conv fixed to 0, `new Kcp(0, ...)`). The KCP MTU is set to `MTU - 5`. Inside the KCP message the first byte is the kcp2k type: `Hello=1`, `Ping=2`, `Data=3`, `Pong=4`. `Pong=4` skips `Data=3` on purpose (backwards-compatibility comment). Ping and Pong carry a 4-byte timestamp. Hello is empty.
+- **Unreliable payload:** `[type: 1 B][data]`, type `Data=4` or `Disconnect=5`. No sequence number, no ack, no resend. Unreliable data received before authentication is dropped silently.
+- **Handshake:** the client sends Hello over reliable with cookie 0. The server makes a random cookie per connection (`RNGCryptoServiceProvider`), and its datagrams carry it. The client adopts the first non-zero cookie it sees and drops later mismatches. The server becomes Authenticated on the client's Hello, sends its own Hello, and drops datagrams with a wrong cookie.
+- **Keepalive and timeout:** Ping every 1,000 ms over reliable; the Pong reply is rate-limited to once per 1,000 ms. Disconnect when nothing was received for `Timeout` ms (default 10,000), or on KCP `dead_link` (20 resends by default).
+- **Disconnect:** 5 rapid unreliable `Disconnect` datagrams (not reliable, so they get out even if the socket closes at once).
+- **Default KCP settings** in `KcpConfig`: `NoDelay=true`, `Interval=10` ms, `FastResend=0`, congestion window off, send window 32, receive window 128, `MTU=1200`, `Timeout=10000`, `MaxRetransmits=20`. Mirror's `KcpTransport` overrides some: `FastResend=2`, windows 4096, `MaxRetransmit=40` [mirror-transport].
+- **Usable without Mirror:** yes. the README says it works with netcore and Unity, and the repo ships a console example with no Mirror reference [kcp2k-readme] [kcp2k-example]. Unity use outside Mirror means we vendor the source (a NuGet package for upstream kcp2k: not found; searched crates.io and the repo tree).
+- **Rust crates and kcp2k framing:** `kcp` 0.6.0 (2025-06-11, MIT) is a Rust translation of `kcp.c`, with `set_nodelay`, `set_mtu`, `set_wndsize`, `update`, `input`, `send`, `recv` [kcp-rs-src]. `tokio_kcp` 0.9.8 (2024-07-10), `kcp-rs` 0.2.6 (2026-07-09) and `kcp-io` 0.0.7 (2026-10-26) are plain KCP, not kcp2k. `kcp2k-rust` 1.0.7 (2025-12-29, single author, no tests, license via `license-file`) copies kcp2k's names but is not wire-compatible: no `Pong=4`, an extra unreliable `Ping=6`, default `timeout` 2,000 ms [kcp2k-rust-common] [kcp2k-rust-config] [kcp2k-rust-tree]. It fails the "no almost-compatible port" rule. The crates.io `kcp2k` 0.0.1-beta points to a repo that holds C# only [kcp2k-xin]. None implements kcp2k's framing exactly.
+- **Work to reproduce in Rust (estimate):** one state machine (about 400 to 600 lines) over the `kcp` crate: channel byte and cookie on every datagram, Hello handshake, Ping/Pong, timeout, 5x Disconnect, unreliable pass-through. About 2 to 3 days with byte-level interop tests against kcp2k. The risk is not size, it is byte exactness of the KCP segments between two separate KCP translations.
+
+[kcp2k-header]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpHeader.cs
+[kcp2k-conn]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpServerConnection.cs
+[kcp2k-client]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/highlevel/KcpClient.cs
+[kcp2k-utils]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k/kcp/Utils.cs
+[kcp2k-example]: https://github.com/MirrorNetworking/kcp2k/blob/66efda6/kcp2k/kcp2k.Example/Program.cs
+[mirror-transport]: https://github.com/MirrorNetworking/Mirror/blob/master/Assets/Mirror/Transports/KCP/KcpTransport.cs
+[kcp2k-rust-config]: https://github.com/xintujing/kcp2k-rust/blob/114bcbc/src/kcp2k_config.rs
+[kcp2k-rust-tree]: https://github.com/xintujing/kcp2k-rust/tree/114bcbc
+[kcp2k-xin]: https://github.com/xintujing/kcp2k
+
+### ENet: which pair is wire-compatible
+
+- **ENet-CSharp (nxrighthere) does not speak stock ENet.** Its README calls itself "an independent ENet implementation with a modified protocol" [encs-readme]. The code confirms wire differences against upstream v1.3.18: the header flag `SENT_TIME` is bit 14 instead of bit 15 and the `COMPRESSED` flag is gone; the checksum callback is 64-bit (`enet_crc64`) instead of 32-bit (`enet_crc32`); default MTU is 1280 instead of 1392; ping interval is 250 ms instead of 500 ms [encs-enet-h] [enet-h] [enet-protocol-h]. The first difference changes the header bytes of every datagram, so Rust `rusty_enet` and ENet-CSharp cannot talk.
+- **Forks do not help.** `SoftwareGuy/ENet-CSharp` (the one behind Ignorance for Mirror) says it keeps the "modified protocol"; its header flag is also bit 14 and it uses `enet_crc64`; last push 2023-11-01 [sg-encs] [sg-enet-h]. Ignorance itself is a Mirror-only transport, last release v1.4.0r2 (2022-04-21), and says it was not designed for use outside Mirror [ignorance]. `ENet-CSharp-FigNet` 2.6.1 also derives from ENet-CSharp and is not checked further [fignet].
+- **Thin P/Invoke wrapper over stock lsalzman/enet** is the only way to get a stock-compatible C# side. No maintained one found. Checked: `pilgarlicx/enetcs` (last push 2015-02-25, BSD-2-Clause), `moien007/ENet.Managed` (last push 2021-05-14, MIT, binaries from a fork, no iOS or Android), `sebastian-heinz/Arrowgene.ENet` (pure C#, last push 2020-03-05, MIT, partial port, no tests) [enetcs] [enet-managed] [arrowgene]. Writing our own: about 25 functions plus the `ENetEvent`, `ENetPacket` and `ENetAddress` layouts; a native `libenet` built per platform (iOS as a static library with `__Internal`, as ENet-CSharp does). Estimate: 2 to 4 days plus per-platform native build setup. It must expose `enet_peer_timeout` and `enet_peer_ping_interval` for Review Focus 5.
+- **Rust side:** `rusty_enet` 0.4.x is a transpile of ENet 1.3.18 (commit 2662c0d), and its README says the project "couldn't be much further from" ready for serious use despite the author's own testing [rusty-readme]. The `enet` crate (high-level, alpha, 2022) sits on `enet-sys`, which builds the vendored lsalzman/enet C source [enet-rs] [enet-sys-mod].
+- **Conclusion:** no pair of maintained libraries is proven wire-compatible. The only candidate pair is `rusty_enet` or `enet-sys` with a C# binding we write over stock ENet.
+
+[sg-enet-h]: https://github.com/SoftwareGuy/ENet-CSharp/blob/master/Source/Native/enet.h
+[encs-enet-h]: https://github.com/nxrighthere/ENet-CSharp/blob/2.5.3/Source/Native/enet.h
+[ignorance]: https://github.com/SoftwareGuy/Ignorance
+[fignet]: https://www.nuget.org/packages/ENet-CSharp-FigNet
+[enetcs]: https://github.com/pilgarlicx/enetcs
+[enet-managed]: https://github.com/moien007/ENet.Managed
+[arrowgene]: https://github.com/sebastian-heinz/Arrowgene.ENet
+
+### Custom layer
+
+Fallback if no library pair passes. Not researched as a library. What we would write, in both Rust and C#:
+
+- Datagram header: type, channel, sequence, ack and ack bitfield.
+- Reliable ordered channel: sequence numbers, acks, RTT estimate and resend timer, duplicate drop, reorder buffer.
+- Unreliable sequenced channel: sequence compare with wrap-around, drop of older packets (Review Focus 3).
+- Connect handshake and a minimal anti-spoof cookie (real tokens are out of B1).
+- Keepalive, timeout at 5 s or less, explicit disconnect.
+- No fragmentation: every message stays under the 1,200 B datagram, with a hard check.
+- Byte-level fixture tests that both languages must pass, plus the lossy-relay test.
+
+Estimate (mine, no source): 4 to 8 person-days for both languages with tests; the long tail is resend and timeout bugs under 5 % loss. We own every bug.
+
+## Serialization candidates
+
+| Criterion | Protobuf (`prost` + Google.Protobuf) | FlatBuffers (official generator both sides) |
+|---|---|---|
+| Rust: release, maintenance, license | `prost` 0.14.6 (2026-11-12); 0.14.5 (2026-11-10), 0.14.4 (2026-06-07); README badge "passively-maintained"; last commit 2026-11-12. Apache-2.0 [prost-crate] [prost-readme] | `flatbuffers` crate 25.12.19 (2025-12-19). Repo commit 2026-11-06, GitHub release 2026-02-06. Apache-2.0 [fb-crate] [fb-rust-toml] [fb-repo] |
+| C#: release, maintenance, license | Google.Protobuf 3.36.2 (2026-09-17); 3.37.0-rc3 (2026-11-13); repo commit 2026-12-09. BSD-3-Clause [pb-nuget] [pb-csproj] [pb-releases] | Google.FlatBuffers on NuGet 25.2.10 (2025-02-11), behind the 25.12.19 tag; the source at the tag has `PackageVersion` 25.12.19. Apache-2.0 [fb-nuget] [fb-cs-csproj] |
+| Unity status | Targets `netstandard2.0` and `net8.0` (README text still lists older targets). Not netstandard2.1 itself; 2.0 is a subset of 2.1 (derived). Depends on `System.Memory` and `System.Runtime.CompilerServices.Unsafe`, so those DLLs must ship with it (derived from the csproj). No Reflection.Emit: `ReflectionUtil.cs` has an AOT helper using `MethodInfo.Invoke`, and no `Emit` call; I did not grep the whole tree. `IsTrimmable` is true. IL2CPP stripping: Unity says its linker cannot always detect reflection use, and `link.xml` with `preserve="all"` or `[Preserve]` keeps code (the page does not mention IL2CPP) [unity-strip]; a Unity tracker entry reports a Google.Protobuf IL2CPP iOS failure fixed by preserving the assembly, but I could not open that page (it is gone), so this is unverified [unity-tracker]. No official Unity support statement: not found (searched README and csproj) [pb-csproj] [pb-cs-readme] [pb-reflutil] | `Google.FlatBuffers.csproj` targets `netstandard2.0`, `netstandard2.1`, `net6.0`, `net8.0`. Support table lists "Engine: Unity: Yes" for C# (the table is old; it still says no Rust verifier). Optional `UNSAFE_BYTEBUFFER` and `ENABLE_SPAN_T` defines. No reflection needed at runtime (generated accessors). IL2CPP: not found as a statement; to test in Task 2 [fb-cs-csproj] [fb-support] [fb-cs-bytebuffer] |
+| Wire compatibility | Conformance runner is wired into both: `prost` runs it in CI with a failure list; C# has `failure_list_csharp.txt`. Known gap: `prost` does not preserve unknown fields (2 conformance cases fail); C# keeps unknown fields unless told to discard. Not relevant to the spike messages, but a version-skew difference [prost-conf] [pb-conf-cs] [pb-unknown]. Defaults: proto3 scalars at default are not written; both read a missing field as default [prost-readme] | Rust tests read the shared `monsterdata_test.mon` and a Java-written wire file; the C# tests write their own `monsterdata_cstest.mon`. A test that reads a C#-written buffer in Rust or the reverse: not found (searched `tests/`) [fb-rust-tests] [fb-cs-tests]. Fields equal to their default are not stored, so absent and zero are the same for scalars unless `= null` is used [fb-schema] |
+| Schema support for the spike messages | `oneof` for `Command`: yes, Rust `enum` in `Option`, C# case property [prost-readme]. Optional nested `target`: a message field is `Option<T>` in Rust, null in C#; `optional` also works [prost-readme]. `i64` and `u64`: `int64`/`sint64`/`sfixed64` and `uint64`/`fixed64` map to `i64`/`u64` and `long`/`ulong` [prost-readme]. Choose `sfixed64` for `x_raw`/`y_raw` so the size is fixed at 8 B (derived from the encoding; a varint `int64` of a negative value takes 10 B) | `union Command { MoveTo, Stop }`: members must be tables, so `Stop` is an empty table. The docs say a vector of unions is "experimental support only in C++" (so `[Command]` needs a wrapper table with one union field; to confirm in Task 2). Optional nested `target`: a table field is nullable. `long` / `ulong` supported [fb-schema] |
+| Code generation toolchain | `protoc` (v36.2 matches Google.Protobuf 3.36.2). Rust: `prost-build` in `build.rs` needs `protoc` on the machine. C#: `protoc --csharp_out`. Both run from the same `.proto`. Install: `protoc` only [prost-readme] [pb-cs-readme] [pb-csproj] | `flatc` 25.12.19 for both: `--rust`, `--csharp`. Runtime versions should match the generator. The C# NuGet lags, so use the tag source, or NuGet 25.2.10 with a flatc of that era [fb-releases] [fb-nuget] |
+| C# runtime allocations | Not documented (searched csharp README and csproj). Generated message classes are heap objects | Zero-copy reads from a `ByteBuffer`; `FlatBufferBuilder` allocates its buffer (csproj description: "memory efficient", "zero copy") [fb-cs-csproj]. Not benchmarked here |
+
+[prost-crate]: https://crates.io/api/v1/crates/prost
+[prost-readme]: https://github.com/tokio-rs/prost/blob/v0.14.6/README.md
+[prost-conf]: https://github.com/tokio-rs/prost/blob/v0.14.6/conformance/failing_tests.txt
+[pb-nuget]: https://www.nuget.org/packages/Google.Protobuf
+[pb-csproj]: https://github.com/protocolbuffers/protobuf/blob/v36.2/csharp/src/Google.Protobuf/Google.Protobuf.csproj
+[pb-releases]: https://github.com/protocolbuffers/protobuf/releases
+[pb-cs-readme]: https://github.com/protocolbuffers/protobuf/blob/v36.2/csharp/README.md
+[pb-reflutil]: https://github.com/protocolbuffers/protobuf/blob/v36.2/csharp/src/Google.Protobuf/Reflection/ReflectionUtil.cs
+[pb-conf-cs]: https://github.com/protocolbuffers/protobuf/blob/v36.2/conformance/failure_list_csharp.txt
+[pb-unknown]: https://github.com/protocolbuffers/protobuf/blob/v36.2/csharp/src/Google.Protobuf/UnknownFieldSet.cs
+[unity-strip]: https://docs.unity3d.com/2022.3/Documentation/Manual/ManagedCodeStripping.html
+[unity-tracker]: https://issuetracker.unity3d.com/issues/ios-il2cpp-descriptorvalidationexception-is-thrown-when-using-the-c-number-protobuf-library-and-compiling-the-code
+[fb-crate]: https://crates.io/api/v1/crates/flatbuffers
+[fb-rust-toml]: https://github.com/google/flatbuffers/blob/v25.12.19/rust/flatbuffers/Cargo.toml
+[fb-repo]: https://github.com/google/flatbuffers
+[fb-releases]: https://github.com/google/flatbuffers/releases
+[fb-nuget]: https://www.nuget.org/packages/Google.FlatBuffers
+[fb-cs-csproj]: https://github.com/google/flatbuffers/blob/v25.12.19/net/FlatBuffers/Google.FlatBuffers.csproj
+[fb-support]: https://github.com/google/flatbuffers/blob/v25.12.19/docs/source/support.md
+[fb-cs-bytebuffer]: https://github.com/google/flatbuffers/blob/v25.12.19/net/FlatBuffers/ByteBuffer.cs
+[fb-rust-tests]: https://github.com/google/flatbuffers/blob/v25.12.19/tests/rust_usage_test/tests/integration_test.rs
+[fb-cs-tests]: https://github.com/google/flatbuffers/blob/v25.12.19/tests/FlatBuffers.Test/FlatBuffersExampleTests.cs
+[fb-schema]: https://github.com/google/flatbuffers/blob/v25.12.19/docs/source/schema.md
+
+## Ranking and prototype order
+
+Hard requirements: (a) a maintained C# implementation usable in Unity (netstandard2.1, IL2CPP, no Reflection.Emit); (b) the same wire format on both sides, proven at byte level, no "almost compatible" port; (c) for serialization, one neutral schema generating both languages; (d) MIT, BSD, Apache-2.0 or zlib license. "Maintained" is judged as: activity in the last 12 months and issues answered.
+
+### Transport
+
+| Candidate | Verdict | Reason |
+|---|---|---|
+| ENet-CSharp (nxrighthere) and its forks, with `rusty_enet` | Excluded, fails (b) | Different protocol from stock ENet (header flag bit, 64-bit checksum, MTU and ping defaults) [encs-enet-h] [enet-h] |
+| `kcp2k-rust` as the Rust side of kcp2k | Excluded, fails (b) | Not the same framing as kcp2k; no tests; single author [kcp2k-rust-common] |
+| kcp2k (C#) | Fails (a) by the 12-month rule as written; kept as conditional | No kcp2k commit since 2024-10-12; PR #68 and issue #67 unanswered. It is MIT, small pure C#, no native plugin, stable at V1.41 for 2 years, and shipped by active Mirror. Task 5 must accept vendoring a frozen copy, or drop it |
+| ENet stock plus our own C# P/Invoke binding | Fails (a) as a library | The native C library is maintained (commit 2026-06-23) but no maintained C# wrapper of stock ENet exists; we would own the binding and a native build per platform. `rusty_enet` also says it is not ready for serious use |
+| Custom layer | Fallback, not ranked | We own both sides; license and maintenance N/A |
+
+No transport candidate passes all four requirements as stated. Ranking the remaining options by risk to the spike (how much we write for byte-level compatibility, maturity, fit to our channels and timeouts):
+
+1. **KCP via kcp2k, with the Rust framing written by us.** About 400 to 600 lines of Rust; the C# side is existing pure managed code, so IL2CPP and mobile are not a binding problem. Its gaps are small: unreliable is not sequenced (we check `tick` in `Snapshot`, which any transport needs anyway) and the 1,194 B unreliable limit at MTU 1200. The frozen upstream is the open question for the controller.
+2. **ENet, stock `rusty_enet` or `enet-sys` with our own C# P/Invoke wrapper.** Best channel fit (sequenced unreliable and configurable timeouts built in, so Review Focus 3 and 5 come free) and stock-compatible by construction. Costs: a C# binding we write, a native library per platform including iOS static linking, and `rusty_enet`'s own "not ready" warning.
+3. **Custom layer.** Fallback if both fail their prototype or Task 5 rejects the frozen kcp2k; 4 to 8 person-days (estimate).
+
+Prototype order for the transport:
+
+- **First: KCP (kcp2k + Rust framing).** Pure managed C#, the framing is fully documented above, and only the Rust side is new code.
+- **Fallback: ENet with our own binding over stock ENet 1.3.18.** If kcp2k's Rust framing cannot be made byte-exact or the frozen-maintenance risk is rejected, the stock C library gives a proven protocol on both ends. After that, the custom layer.
+
+### Serialization
+
+| Candidate | Verdict | Reason |
+|---|---|---|
+| Protobuf (`prost` 0.14.6 + Google.Protobuf 3.36.2) | Passes (a) to (d) | Both active within the last 3 months (`prost` is flagged "passively-maintained"); BSD-3-Clause and Apache-2.0; one `.proto`, one `protoc`. Open risk: IL2CPP stripping needs `link.xml` or `[Preserve]` (source unverified); Task 2 must build for IL2CPP or say it could not |
+| FlatBuffers (`flatbuffers` 25.12.19 + C# at the same tag) | Passes (a) to (d) | Maintained; Apache-2.0; no reflection. Costs: NuGet package lags the generator (use source), vector of unions needs a wrapper table, no cross-language byte test found |
+
+Ranking by risk: Protobuf first. The messages map directly (`oneof` inside `repeated`, optional message, 64-bit ints), the toolchain is one tool, and the only known Unity issue has a known workaround. FlatBuffers has the lower runtime cost but more schema work and a version skew between runtime and generator.
+
+Prototype order for serialization:
+
+- **First: Protobuf (`prost` + Google.Protobuf).** It fits the schema without workarounds; the checks are `sfixed64` sizing and IL2CPP stripping.
+- **Fallback: FlatBuffers.** If Protobuf fails inside Task 2 (for example IL2CPP), switch once, using a wrapper table around the `Command` union.

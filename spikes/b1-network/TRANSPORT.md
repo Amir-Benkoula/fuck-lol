@@ -289,6 +289,17 @@ Every step is a decode or a cheap check; none waits.
 
 ## Open questions for Amir
 
+**Answers (Amir, 2026-12-09).** B1 keeps the current choice for questions 1, 4, 5, 8, 9 and 11:
+
+- 1: the client disconnects on window overflow; question 2 revisits it for B2.
+- 4: the handshake cost is confirmed.
+- 5: no `Reject` message in B1; it comes in B2.
+- 8: no CRC32; the AEAD tag of the future encryption will cover integrity.
+- 9: `snapshot_ack` stays.
+- 11: no flood limit per address; floods are left to the network.
+
+Questions 2, 3, 6, 7 and 10 stay open for B2.
+
 1. **Input window overflow.** Current choice: the client disconnects when its unacked inputs no longer fit in one datagram. It costs no latency; at least 38 one-command inputs fit, about 1.3 s at one input per tick. Other options: send the oldest inputs that fit and hold the newer ones until acks return (per packet: later inputs wait); or send a second datagram in that tick (no wait, but it breaks the one-datagram-per-tick given and doubles upload during the outage). Which one?
 2. **Input rate.** The spike creates an input every tick (plan, Task 3 Step 3). Creating one only when the player gives a command stretches the window past the 5 s timeout at five commands per second (38 inputs last 7.6 s, derived) and cuts upload. Neither option costs latency. Which one for B2?
 3. **Congestion response.** RFC 8085 [§3.1][rfc8085-3.1] asks UDP applications to control their send rate, and [§3.1.10][rfc8085-3.1.10] asks for a circuit breaker when they do not. Current choice: none in B1 (about 118 kbit/s down and 37 kbit/s up per client, derived). Options: Gaffer's drop from 30 to 10 Hz when the round trip exceeds 250 ms ([Gaffer][gaffer-throttle]; per packet, throttling below 30 Hz); ENet's throttle (E9, per packet); KCP 2.x pacing (M17, per packet: it delays sends); or a circuit breaker that ends the session after sustained heavy loss (no per-packet cost, but the player leaves the match). Which one, and when?

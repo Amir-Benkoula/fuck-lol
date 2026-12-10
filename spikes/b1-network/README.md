@@ -31,6 +31,18 @@ Prototypes for the UDP transport between the Rust server and the Unity C# client
 
 It ticks at 30 Hz, prints the receive buffer it obtained and one line per slot event, and on Ctrl-C closes every slot and prints the `SUMMARY role=server ...` line.
 
+## Run the server, the relay and the client together
+
+Three terminals, from `spikes/b1-network/rust`:
+
+```sh
+cargo run --release --bin server -- --bind 127.0.0.1:7777
+cargo run --release --bin relay -- --listen 127.0.0.1:7778 --server 127.0.0.1:7777 --seed 1
+cargo run --release --bin client -- --server 127.0.0.1:7778 --inputs 300
+```
+
+The relay adds 25 ms plus 0 to 50 ms of jitter and loses 5 % of datagrams (`--delay-ms`, `--jitter-ms`, `--loss` as a fraction, `--seed`). The client ends when its inputs are acked (exit code 0), and prints the connect time, the bytes per second and its `SUMMARY role=client ...` line. Stop the relay and the server with Ctrl-C: each prints its `SUMMARY` line only then.
+
 ## Run the tests
 
 ```sh

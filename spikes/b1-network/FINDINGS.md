@@ -290,3 +290,43 @@ What they pull in (`libc`, `cfg-if`, `bitflags`, `nix`, `objc2`, `block2`, `disp
 - A `hello` is also required to be exactly 1,200 B from a known slot's address (it counts under the cookie reason), so that a `welcome` is never larger than the `hello` that causes it.
 - `oversized_fields_are_dropped` covers the server's fields (name, commands, inputs per datagram, `client_seq` 0, `protocol_version`). The `Champion` with `owner` 256 is a client-side check (Tasks 3b and 4).
 - A `hello` with cookie 0 gets its challenge reply before the caps are checked (the order in `TRANSPORT.md`), so an oversized name still gets a 23 B reply.
+
+## Task 3b: client, relay and loss tests
+
+### What was built
+
+- `Client` (`rust/src/client.rs`): the client side of the transport, with the receive checks in the order of `TRANSPORT.md`, one datagram per tick carrying every unacked input, and the newest snapshot applied at once. It disconnects when a 39th input would be due while 38 are unacked (the server's cap per datagram). A datagram above 1,200 B is refused and counted; the count stays 0 in the tests.
+- `Relay` (`rust/src/relay.rs`): one UDP socket, 25 ms delay plus 0 to 50 ms jitter, 5 % loss, a seeded xorshift64 per direction, two draws per datagram. It is the test network, not the product.
+- `client` and `relay` binaries (thin wrappers) and `rust/tests/transport.rs`: 10 tests. Three run in real time through the relay (`reliable_inputs_survive_loss`, `stale_snapshots_are_ignored`, `silent_peer_times_out`); the others use a raw socket in place of the server and move time through `now`.
+- Evidence for Review Focus 2 is not the server's `in_order` (true by construction). It is: the server applied 300 inputs, the client created 300, its highest ack is 300, and the relay dropped datagrams in both directions.
+
+### Manual run (release binaries, defaults, seed 1, client with 300 inputs)
+
+```
+SUMMARY role=server inputs=300 in_order=true duplicates=830 malformed_dropped=4 snapshots_sent=304
+SUMMARY role=relay forwarded=592 dropped=37 bytes=182000
+SUMMARY role=client inputs_sent=300 snapshots_received=285 snapshots_applied=271 stale_dropped=14 rtt_ms_avg=138
+```
+
+The 4 malformed datagrams are the extra copies of the client's 5 disconnect datagrams: the first frees the slot, the other 4 come from an address without a slot. The relay dropped 21 of 317 datagrams towards the server and 16 of 312 towards the client (6.6 % and 5.1 %).
+
+### Measurements
+
+- Round trip: 138 ms mean over the `pong` samples. The relay alone gives about 100 ms; a sample also includes up to one server tick and one client tick of waiting (up to 67 ms).
+- Snapshot delivery: the server sent 304 snapshots; the client received 285 (93.8 %) and applied 271 (89.1 %). 14 arrived out of order and were dropped as stale (`applied + stale = received`). The test requires at least 80 % applied.
+- Bandwidth, over about 10.5 s, UDP payload and with 28 B of IPv4 and UDP headers per datagram:
+
+  | Direction | Payload | With headers | TRANSPORT.md (derived) |
+  |---|---|---|---|
+  | Server to client (received) | 13.1 KB/s | about 13.9 KB/s | 14.8 KB/s |
+  | Client to server (sent) | 4.5 KB/s | about 5.4 KB/s | 4.6 KB/s |
+
+  Down is below the derived figure (5 % loss removes some datagrams, and not every snapshot is the largest case). Up is above it: with 100 ms of round trip and 5 % loss the client repeats more unacked inputs per datagram than the 4 of the derived typical case.
+- Connect time, first `hello` to first applied snapshot: 404.6 ms. `TRANSPORT.md` says about three round trips; at 100 to 140 ms each that is 300 to 420 ms, which matches.
+- Test suite wall time: about 10.7 s (the 10 transport tests take 10.4 s, the three real-time ones run in parallel at about 10 s; the 21 server tests take 0.2 s). Five full runs passed.
+
+### Deviations and notes
+
+- None from the rulings. No server change was needed.
+- The relay seeds its generators through one splitmix64 step: plain xorshift64 of seed 1 starts with tiny outputs, and the first datagrams would all be lost.
+- A challenge reply that arrives after the cookie was adopted is ignored without restarting the 5 s timer.

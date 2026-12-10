@@ -1,7 +1,11 @@
-//! Generated message types and the transport (the server here; Client and Relay come in Task 3b).
+//! Generated message types and the transport (`Server`, `Client` and the test `Relay`).
 include!(concat!(env!("OUT_DIR"), "/netspike.rs"));
 
+mod client;
+mod relay;
 mod server;
+pub use client::{Client, ClientConfig, ClientReport, ClientState, DisconnectReason};
+pub use relay::{Relay, RelayConfig, RelayReport};
 pub use server::{Server, ServerConfig, ServerReport};
 
 /// First field of every datagram; never 0.

@@ -303,26 +303,35 @@ What they pull in (`libc`, `cfg-if`, `bitflags`, `nix`, `objc2`, `block2`, `disp
 ### Manual run (release binaries, defaults, seed 1, client with 300 inputs)
 
 ```
-SUMMARY role=server inputs=300 in_order=true duplicates=830 malformed_dropped=4 snapshots_sent=304
-SUMMARY role=relay forwarded=592 dropped=37 bytes=182000
-SUMMARY role=client inputs_sent=300 snapshots_received=285 snapshots_applied=271 stale_dropped=14 rtt_ms_avg=138
+client: connect time: 403.3 ms
+client: bytes per second, whole run: sent 4540, received 13038 (UDP payload)
+client: connect phase: 10041 B in 13 datagrams sent, 5356 B in 9 datagrams received
+client: steady state (10.0 s from the first applied snapshot), bytes per second:
+client:   up: payload 3719, with headers 4570
+client:   down: payload 13027, with headers 13820
+relay: to server: forwarded=296 dropped=21 bytes=44640
+relay: to client: forwarded=296 dropped=16 bytes=137509
+SUMMARY role=server inputs=300 in_order=true duplicates=836 malformed_dropped=4 snapshots_sent=304
+SUMMARY role=relay forwarded=592 dropped=37 bytes=182149
+SUMMARY role=client inputs_sent=300 snapshots_received=284 snapshots_applied=270 stale_dropped=14 rtt_ms_avg=124
 ```
 
 The 4 malformed datagrams are the extra copies of the client's 5 disconnect datagrams: the first frees the slot, the other 4 come from an address without a slot. The relay dropped 21 of 317 datagrams towards the server and 16 of 312 towards the client (6.6 % and 5.1 %).
 
 ### Measurements
 
-- Round trip: 138 ms mean over the `pong` samples. The relay alone gives about 100 ms; a sample also includes up to one server tick and one client tick of waiting (up to 67 ms).
-- Snapshot delivery: the server sent 304 snapshots; the client received 285 (93.8 %) and applied 271 (89.1 %). 14 arrived out of order and were dropped as stale (`applied + stale = received`). The test requires at least 80 % applied.
-- Bandwidth, over about 10.5 s, UDP payload and with 28 B of IPv4 and UDP headers per datagram:
+- Round trip: 124 ms mean over the `pong` samples. The relay alone gives about 100 ms; a sample also includes up to one server tick and one client tick of waiting (up to 67 ms).
+- Snapshot delivery: the server sent 304 snapshots; the client received 284 (93.4 %) and applied 270 (88.8 %). 14 arrived out of order and were dropped as stale (`applied + stale = received`). The test requires at least 80 % applied.
+- Bandwidth in steady state, counted from the first applied snapshot for 10.0 s, with 28 B of IPv4 and UDP headers per datagram. TRANSPORT.md's figures are steady-state figures (a 464 B snapshot datagram with targets, 4 unacked one-command inputs per client datagram):
 
   | Direction | Payload | With headers | TRANSPORT.md (derived) |
   |---|---|---|---|
-  | Server to client (received) | 13.1 KB/s | about 13.9 KB/s | 14.8 KB/s |
-  | Client to server (sent) | 4.5 KB/s | about 5.4 KB/s | 4.6 KB/s |
+  | Server to client (received) | 13.0 KB/s | 13.8 KB/s | 14.8 KB/s |
+  | Client to server (sent) | 3.7 KB/s | 4.6 KB/s | 4.6 KB/s |
 
-  Down is below the derived figure (5 % loss removes some datagrams, and not every snapshot is the largest case). Up is above it: with 100 ms of round trip and 5 % loss the client repeats more unacked inputs per datagram than the 4 of the derived typical case.
-- Connect time, first `hello` to first applied snapshot: 404.6 ms. `TRANSPORT.md` says about three round trips; at 100 to 140 ms each that is 300 to 420 ms, which matches.
+  Up matches the derived figure exactly: about 30 datagrams per second at about 124 B of payload each, close to the 126 B of the derived typical case. Down is 7 % below: the 5 % loss removes that share of the snapshots, and the rest is the datagrams the relay held or reordered at the end of the run. The spike server always sends targets, so its snapshot datagrams are the typical size (137.5 KB over 296 relayed datagrams, about 465 B each).
+- Connect phase, on its own (before the first applied snapshot): the client sent 10.0 KB in 13 datagrams, mostly padded 1,200 B `hello` datagrams, one per tick until the `welcome` was read; it received 5.4 KB in 9 datagrams (23 B challenge replies, the 1,200 B `welcome` datagrams and the first snapshot). Over the whole 10.4 s run these add about 1 KB/s up and 0.5 KB/s down, which is why the whole-run averages (4.5 KB/s up, 13.0 KB/s down) differ from the steady-state ones. This cost is paid once per connection.
+- Connect time, first `hello` to first applied snapshot: 403.3 ms. `TRANSPORT.md` says about three round trips; at 100 to 140 ms each that is 300 to 420 ms, which matches.
 - Test suite wall time: about 10.7 s (the 10 transport tests take 10.4 s, the three real-time ones run in parallel at about 10 s; the 21 server tests take 0.2 s). Five full runs passed.
 
 ### Deviations and notes

@@ -339,3 +339,86 @@ The 4 malformed datagrams are the extra copies of the client's 5 disconnect data
 - None from the rulings. No server change was needed.
 - The relay seeds its generators through one splitmix64 step: plain xorshift64 of seed 1 starts with tiny outputs, and the first datagrams would all be lost.
 - A challenge reply that arrives after the cookie was adopted is ignored without restarting the 5 s timer.
+
+## Task 4: C# client against the Rust server
+
+### What was built
+
+- `ClientSession` (`csharp/NetSpike/ClientSession.cs`): the client's session logic with no socket. Same behaviour and counters as the Rust `Client`: receive checks in the order of `TRANSPORT.md`, one datagram per tick with every unacked input, the newest snapshot applied at once, the same four disconnect reasons. Tests feed it bytes and a `TimeSpan`.
+- `Client` (`csharp/NetSpike/Client.cs`): the non-blocking `Socket` around it. It polls before each read (no exception per empty read), reads into a 64 KiB buffer, and counts socket errors without letting them escape the tick.
+- `Program.cs`: thin host, 30 Hz from a `Stopwatch`, flags `--server`, `--inputs`, `--silent-after`. It prints the Rust client's lines plus two C#-only lines (last applied tick ever decreased, allocated bytes per tick).
+- `csharp/NetSpike.Unity/NetSpike.Unity.csproj`: build-only `netstandard2.1` library, C# 9, that links the generated types, `ClientSession.cs` and `Client.cs`. Nothing references it.
+- `ClientTests.cs`: 11 xUnit tests, no network: the brief's eight cases plus the three caps cases (`owner` 256, 11 champions, `player_id` 256). Each checks that the right counter went up by one, that state, cookie and last applied tick did not change, and that the next valid datagram is accepted. With the two codec tests, `dotnet test` runs 13 tests, all passing.
+- `dotnet build csharp/NetSpike.Unity/NetSpike.Unity.csproj`: succeeded, 0 warnings, 0 errors (`netstandard2.1`, `TreatWarningsAsErrors`).
+
+### Run A (release binaries, defaults, seed 1, 300 inputs, through the relay)
+
+```
+client: client on 127.0.0.1:51773
+client: connect time: 407.4 ms
+client: end state: Connected
+client: bytes per second: sent 4527, received 13042 (UDP payload)
+client: connect phase: 10041 B in 13 datagrams sent, 5356 B in 9 datagrams received
+client: steady state (10.0 s from the first applied snapshot), bytes per second:
+client:   up: payload 3713, with headers 4565
+client:   down: payload 13047, with headers 13840
+client: last applied tick ever decreased: no
+client: allocated bytes per tick (steady state, 300 ticks): 2156
+relay: to server: forwarded=297 dropped=21 bytes=44653
+relay: to client: forwarded=297 dropped=16 bytes=137957
+SUMMARY role=server inputs=300 in_order=true duplicates=836 malformed_dropped=4 snapshots_sent=305
+SUMMARY role=relay forwarded=594 dropped=37 bytes=182610
+SUMMARY role=client inputs_sent=300 snapshots_received=285 snapshots_applied=268 stale_dropped=17 rtt_ms_avg=137
+```
+
+The client exited 0. Acceptance checks:
+
+| Check | Result |
+|---|---|
+| Server `inputs=300` | 300 |
+| Client exit 0, all 300 inputs acked | exit 0, 300 created, acked |
+| Relay dropped in both directions | 21 to the server, 16 to the client |
+| `snapshots_applied` at least 80 % of the server's `snapshots_sent` | 268 of 305 = 87.9 % |
+| `stale_dropped` at least 1 | 17 |
+| `applied + stale == received` | 268 + 17 = 285 |
+| Last applied tick never decreased | no decrease |
+
+### Run B (`--silent-after 3`, a silent peer both ways)
+
+Client: `client --server 127.0.0.1:7778 --inputs 300 --silent-after 3`. The server log was timestamped with the wall clock to compare the two processes.
+
+```
+client: silent: last send at 3.304 s (epoch 1796937934.829)
+client: silent: last datagram read at 8.406 s (epoch 1796937939.931)
+client: silent: timeout at 13.467 s (epoch 1796937944.993), 5.062 s after the last datagram read
+client: end state: Disconnected(Timeout)   (exit 0)
+server: [   9.539s] slot freed: timeout    (epoch 1796937939.889)
+SUMMARY role=server inputs=91 in_order=true duplicates=248 malformed_dropped=0 snapshots_sent=241
+SUMMARY role=client inputs_sent=92 snapshots_received=229 snapshots_applied=217 stale_dropped=12 rtt_ms_avg=150
+```
+
+- Server side: the client's last send to the server's "slot freed: timeout" was 5.060 s (limit 4.5 to 5.3 s). Pass.
+- Client side: the client's own timeout came 5.062 s after the last datagram it read (limit 5.2 s). Pass. The client kept reading until the server freed the slot, then timed out on its own, without `close`. This is the C# timeout path of a connected client, which no Rust test reaches.
+- The server applied 91 inputs and the client created 92: the last one was in flight when the client went silent.
+
+### Differences with the Rust client (Task 3b run, same defaults and seed)
+
+| | Rust (3b) | C# (run A) |
+|---|---|---|
+| Round trip, mean | 124 ms | 137 ms |
+| Snapshots received / applied (server sent) | 284 / 270 (304) | 285 / 268 (305) |
+| Stale dropped | 14 | 17 |
+| Connect time | 403.3 ms | 407.4 ms |
+| Up, payload / with headers | 3.7 / 4.6 KB/s | 3.7 / 4.6 KB/s |
+| Down, payload / with headers | 13.0 / 13.8 KB/s | 13.0 / 13.8 KB/s |
+| Allocations per tick, steady state | not measured | 2,156 B |
+
+- The round trip differs by 13 ms, within the variation of one run: a sample includes up to one tick on each side, and the two runs interleave ticks and relay jitter differently. The relay's seed fixes the loss pattern per position, not the timing. Nothing points to a C# cost; one run each is a weak basis, so no stronger claim is made.
+- Allocations: about 2.2 KB per tick from the first applied snapshot (the client's `ClientDatagram` and its inputs, the encoded byte array, the parsed `ServerDatagram` with its snapshot and champions). That is about 65 KB/s; nothing was optimised.
+- The 1,200 B `welcome` check: the C# client drops a `welcome` datagram shorter than 1,200 B, counted under size, with nothing in it applied. The Rust client has no such check and accepts a short `welcome`. The Rust client was not changed.
+
+### Deviations and notes
+
+- None from the rulings.
+- The binary sets the culture to invariant so its numbers print with dots on a machine with a French locale.
+- `--silent-after` ignores the "all inputs acked" end condition, so that only the timeout ends the run.

@@ -42,7 +42,9 @@ Exit: tests pass in debug and release, on macOS and on Linux in CI, with the sam
 
 Decision first: grid or navmesh. Recommendation: a grid of 64-unit cells (256 × 256 for the largest map). It is simpler, deterministic, and enough for a MOBA.
 
-### B1. Network spike (time-boxed: 2 days)
+### B1. Network spike (time-boxed: 2 days) (done)
+
+Done on 2026-12-10: Protobuf for network messages and replay files, and our own UDP layer in Rust and in C#, recorded with the evidence in [FINDINGS.md](../spikes/b1-network/FINDINGS.md#decision).
 
 Choose, then record in the ADR page:
 

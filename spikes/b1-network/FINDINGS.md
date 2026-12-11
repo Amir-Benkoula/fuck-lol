@@ -7,19 +7,19 @@ Rules for this file: every claim has a link; "not found" means I searched and fo
 
 ## Decision
 
-Recorded on 2026-12-10. Amir decided the serialization and the transport on 2026-12-09 ([plan][d-plan]); Protobuf for replay files was settled on 2026-12-10 ([Replay files (B5)][d-replay]). The task sections below are the evidence.
+Recorded on 2026-12-10. Amir decided the serialization and the transport on 2026-12-09 ([plan][d-plan]); Amir confirmed Protobuf for replay files on 2026-12-11 ([Replay files (B5)][d-replay]). The task sections below are the evidence.
 
 - **Serialization:** Protobuf (proto3), with `prost` 0.14.6 in Rust and Google.Protobuf 3.36.2 in C#, the versions the spike pins ([Versions and toolchain][d-t2-versions]).
 - **Transport:** our own UDP layer, written in Rust and in C#, built and tested against the checklist in [TRANSPORT.md][d-tm]. Its packet envelope is in the same Protobuf schema as the messages ([`schema/spike.proto`][d-schema]).
-- **Fallback:** KCP (a vendored kcp2k plus our own Rust framing), documented in [KCP: what kcp2k adds on top of raw KCP][d-kcp].
-- **Why not a library:** no transport library passed the hard requirements as written ([Ranking, Transport][d-rank]). That ranking predates the decision.
-- **Latency cost:** none per packet. No chosen item in TRANSPORT.md costs per packet, and the handshake costs connection time only ([TRANSPORT.md][d-tm], [open question 4][d-tm-oq]). The connect time was measured from the first `hello` to the first applied snapshot, through the relay: 403.3 ms with the Rust client and 407.4 ms with the C# client. That is about three round trips, as TRANSPORT.md expects ([Task 3b, measurements][d-3b-meas], [Task 4, differences][d-4-diff]).
+- **Fallback:** KCP (a vendored kcp2k plus our own Rust framing), documented in [KCP: what kcp2k adds on top of raw KCP][d-kcp]. Inputs travel on kcp2k's unreliable channel (channel byte 2), and each datagram carries every unacked input, as our layer does. That channel has no resend, no ordering and no wait ([kcp2k channels][d-kcp]). Inputs never use the reliable channel during play: it costs per packet, because it holds later messages behind a lost one (M7), waits on the resend timer (M10 to M12) and stalls on a full window (M14, M15) ([TRANSPORT.md][d-tm-kcp]). This is Amir's decision of 2026-12-11.
+- **Why not a library:** no transport library passed the hard requirements as written ([Ranking, Transport][d-rank]). That ranking predates the decision. What sets the chosen layer apart: one schema covers the envelope and the messages, so both sides are byte-compatible by construction, and no third-party framing has to be reproduced byte for byte in Rust ([kcp2k's framing][d-kcp]). The fallback now avoids head-of-line blocking too, because its inputs use the unreliable channel.
+- **Latency cost:** none per packet, for the chosen layer and for the fallback as decided (inputs on the unreliable channel). No chosen item in TRANSPORT.md costs per packet, and the handshake costs connection time only ([TRANSPORT.md][d-tm], [open question 4][d-tm-oq]). The connect time was measured from the first `hello` to the first applied snapshot, through the relay: 403.3 ms with the Rust client and 407.4 ms with the C# client. That is about three round trips, as TRANSPORT.md expects ([Task 3b, measurements][d-3b-meas], [Task 4, differences][d-4-diff]).
 
 ### Evidence
 
 - **Same values and same bytes in Rust and C# (Review Focus 1).** Each language writes the 14 [fixtures][d-fixtures], and the other decodes them to the same values; both encoders produce identical bytes. Tests: `decodes_csharp_fixtures` in [`codec.rs`][d-rs-codec] and `DecodesRustFixtures` in [`CodecTests.cs`][d-cs-codec] ([Task 2][d-t2-proven]).
 - **One schema for both languages.** [`schema/spike.proto`][d-schema] generates the Rust types through `prost-build`, run by [`rust/build.rs`][d-build-rs], and the C# types through `protoc` ([Task 2][d-t2-proven]).
-- **A 10-champion snapshot fits one datagram.** The largest server datagram during play is 539 B, 45 % of the 1,200 B limit; a typical one is 464 B. The largest client datagram, with the cap of 38 inputs, is 1,180 B. `snapshot_fits_one_datagram` in [`codec.rs`][d-rs-codec] asserts that both stay at or under 1,200 B ([Task 2, sizes][d-t2-sizes]).
+- **A 10-champion snapshot fits one datagram.** The largest server datagram during play is 539 B, 45 % of the 1,200 B limit; a typical one is 464 B. The largest client datagram, with 38 one-command inputs, is 1,180 B. `snapshot_fits_one_datagram` in [`codec.rs`][d-rs-codec] asserts that both stay at or under 1,200 B ([Task 2, sizes][d-t2-sizes]).
 - **Bad input is dropped, never a crash (Review Focus 4).** No truncated, random or deeply nested input made the decoder panic (`decode_rejects_truncated_and_garbage` in [`codec.rs`][d-rs-codec]; [Task 2, Step 5][d-t2-garbage]). The server drops and counts 1,000 random datagrams, and its connected client keeps getting snapshots (`garbage_datagrams_are_dropped` in [`server.rs`][d-rs-server]).
 - **The handshake stores nothing before the cookie returns.** 1,000 padded `hello` datagrams with cookie 0, from 1,000 ports, create no slot and get one 23 B reply each (`spoofed_hello_allocates_nothing`). A full server ignores an 11th client, and the first 10 keep playing (`server_full_ignores_extra_hello`). Both are among the 21 server tests in [`server.rs`][d-rs-server] ([Task 3, tests][d-t3-tests]).
 - **Inputs arrive exactly once and in order under loss (Review Focus 2).** Through the relay (about 100 ms round trip, 5 % loss, and jitter that reorders datagrams), the client creates 300 inputs, the server applies 300, the client's highest ack is 300, and the relay drops datagrams in both directions (`reliable_inputs_survive_loss` in [`transport.rs`][d-rs-transport]; [Task 3b][d-3b-built]). The server applies only the input after the last one applied, so 300 applied means each input once, in order (derived).
@@ -47,9 +47,10 @@ Recorded on 2026-12-10. Amir decided the serialization and the transport on 2026
 - **Generation pipeline:**
   - Rust: `prost-build`, run from a `build.rs` in `server/protocol`, as the spike's [`rust/build.rs`][d-build-rs] does ([roadmap B2][d-roadmap-b2]).
   - C#: `protoc --csharp_out` into `client/Assets/`, when client work resumes ([roadmap B2][d-roadmap-b2]; [README, `protocol/`][d-readme-protocol]). Generated files are never edited by hand ([README, principle 7][d-readme-principles]).
-  - Versions: the spike's pins, that is `protoc` 29.3, `prost` and `prost-build` 0.14.6 (exact) and Google.Protobuf 3.36.2, with C# code at C# 9, the level Unity supports ([Versions and toolchain][d-t2-versions]).
+  - Versions: `prost` and `prost-build` 0.14.6 (exact), with C# code at C# 9, the level Unity supports ([Versions and toolchain][d-t2-versions]). `protoc` 29.3 was a spike convenience, and the generator that matches Google.Protobuf 3.36.2 is `protoc` 36.2 ([Serialization candidates][d-ser]). B2 picks the `protoc` and Google.Protobuf pair deliberately; the spike proves only that `protoc` 29.3 output runs on Google.Protobuf 3.36.2 ([Versions and toolchain][d-t2-versions]).
+- **Input window:** disconnect when the next datagram would exceed 1,200 B, or when 38 inputs are unacked, whichever comes first. This is Amir's rule for [question 1][d-tm-oq] (the unacked inputs no longer fit in one datagram); the spike counted inputs only, which is the same rule only for one-command inputs ([TRANSPORT.md, M13][d-tm-kcp]). With 4-command inputs, 96 B each ([TRANSPORT.md, bytes per field][d-tm-bytes]), 12 fit: about 0.4 s at one input per tick (derived).
 - **Open questions of TRANSPORT.md still to settle.** Amir's answers of 2026-12-09 leave five of them open for B2 ([open questions][d-tm-oq]):
-  - 2: create an input every tick, as the spike does, or only on a player command. The answer to question 1 (disconnect on window overflow) is revisited with it.
+  - 2: create an input every tick, as the spike does, or only on a player command. The answer to question 1 (disconnect on window overflow) is revisited with it, with the 12-input bound of the input-window bullet above.
   - 3: the congestion response. B1 has none, while RFC 8085 asks for one; every option other than a circuit breaker costs per packet.
   - 6: whether a Unity client runs its network loop on its own thread, so that a main-thread stall over 5 s, such as a scene load, does not disconnect it.
   - 7: whether a connection can move to a new address, or the client reconnects, as in B1.
@@ -58,7 +59,7 @@ Recorded on 2026-12-10. Amir decided the serialization and the transport on 2026
 
 ### Replay files (B5)
 
-Protobuf too. Amir let this proposal stand on 2026-12-10, and the roadmap already plans one serialization for network messages and replay files ([roadmap B1][d-roadmap-b1], [sync point 3][d-roadmap-sync]). Network messages and replays then share one schema source and one toolchain, already proven in Rust and in C# ([Task 2][d-t2-proven]). The replay checksum stays computed over the simulation state's fixed byte encoding ([roadmap][d-roadmap-adr], [`checksum.rs`][d-checksum]), never over Protobuf bytes, because Protobuf's output is not canonical ([protobuf.dev][d-pb-canonical]).
+Protobuf too. Amir confirmed this on 2026-12-11, and the roadmap already plans one serialization for network messages and replay files ([roadmap B1][d-roadmap-b1], [sync point 3][d-roadmap-sync]). Network messages and replays then share one schema source and one toolchain, already proven in Rust and in C# ([Task 2][d-t2-proven]). The replay checksum stays computed over the simulation state's fixed byte encoding ([roadmap][d-roadmap-adr], [`checksum.rs`][d-checksum]), never over Protobuf bytes, because Protobuf's output is not canonical ([protobuf.dev][d-pb-canonical]).
 
 [d-plan]: ../../docs/superpowers/plans/2026-12-05-network-spike-b1.md#candidates
 [d-replay]: #replay-files-b5
@@ -66,6 +67,7 @@ Protobuf too. Amir let this proposal stand on 2026-12-10, and the roadmap alread
 [d-tm-kcp]: TRANSPORT.md#kcp-core-ikcpc-and-kcp2ks-kcpcs
 [d-tm-g]: TRANSPORT.md#kcp2k-open-issues-and-pull-requests
 [d-tm-envelope]: TRANSPORT.md#packet-envelope
+[d-tm-bytes]: TRANSPORT.md#bytes-per-field
 [d-tm-oq]: TRANSPORT.md#open-questions-for-amir
 [d-schema]: schema/spike.proto
 [d-build-rs]: rust/build.rs
@@ -275,7 +277,7 @@ Hard requirements: (a) a maintained C# implementation usable in Unity (netstanda
 | ENet stock plus our own C# P/Invoke binding | Fails (a) as written, on the C# side | The native C library is maintained (commit 2026-06-23); no maintained C# wrapper of stock ENet exists, so we would own the binding and a native build per platform |
 | Custom layer | Fallback, not ranked | We own both sides; license and maintenance N/A |
 
-**Outcome: no transport candidate passes (a) as written.** The team decides before Task 3 between two options:
+**Outcome: no transport candidate passes (a) as written.** The team decides before Task 3 between two options (decided: Amir chose our own UDP layer on 2026-12-09, see the [Decision](#decision)):
 
 - **Option A:** accept a vendored, frozen kcp2k that we maintain ourselves.
 - **Option B:** write our own C# binding over the maintained stock ENet C library.
@@ -295,7 +297,7 @@ Prototype order for the transport (conditional on the team accepting Option A or
 
 | Candidate | Verdict | Reason |
 |---|---|---|
-| Protobuf (`prost` 0.14.6 + Google.Protobuf 3.36.2) | Passes (a) to (d) | Both active within the last 3 months (`prost` is flagged "passively-maintained"); BSD-3-Clause and Apache-2.0; one `.proto`, one `protoc`. Open risk: IL2CPP stripping needs `link.xml` or `[Preserve]` (source unverified); Task 2 must build for IL2CPP or say it could not |
+| Protobuf (`prost` 0.14.6 + Google.Protobuf 3.36.2) | Passes (a) to (d), except that the IL2CPP part of (a) was not checked (see [Risks left open](#risks-left-open)) | Both active within the last 3 months (`prost` is flagged "passively-maintained"); BSD-3-Clause and Apache-2.0; one `.proto`, one `protoc`. Open risk: IL2CPP stripping needs `link.xml` or `[Preserve]` (source unverified); Task 2 must build for IL2CPP or say it could not |
 | FlatBuffers (`flatbuffers` 25.12.19 + C# at the same tag) | Passes (a) to (d) | Maintained; Apache-2.0; no reflection. Costs: NuGet package lags the generator (use source), vector of unions needs a wrapper table, no cross-language byte test found |
 
 Ranking by risk: Protobuf first. The messages map directly (`oneof` inside `repeated`, optional message, 64-bit ints), the toolchain is one tool, and the only known Unity issue has a known workaround. FlatBuffers has the lower runtime cost but more schema work and a version skew between runtime and generator.
@@ -338,7 +340,7 @@ Encoded sizes in bytes, measured by `snapshot_fits_one_datagram` with the assump
 | Client datagram during play | 1,180 (38 one-command inputs) | 1,200 by the window rule | 126 (4 unacked inputs) | 126 |
 | Challenge reply | 23 | 23 | 23 | 23 |
 
-No measured figure is larger than `TRANSPORT.md`'s. The largest server datagram is 539 B, 45 % of the limit, and the test asserts it stays at or under 1,200 B. The largest client datagram with the cap of 38 inputs is 1,180 B, also under the limit. The padded `hello` and `welcome` datagrams are exactly 1,200 B.
+No measured figure is larger than `TRANSPORT.md`'s. The largest server datagram is 539 B, 45 % of the limit, and the test asserts it stays at or under 1,200 B. The largest client datagram with 38 one-command inputs is 1,180 B, also under the limit. The padded `hello` and `welcome` datagrams are exactly 1,200 B.
 
 ### Versions and toolchain
 
@@ -430,7 +432,7 @@ The 4 malformed datagrams are the extra copies of the client's 5 disconnect data
   | Server to client (received) | 13.0 KB/s | 13.8 KB/s | 14.8 KB/s |
   | Client to server (sent) | 3.7 KB/s | 4.6 KB/s | 4.6 KB/s |
 
-  Up matches the derived figure exactly: about 30 datagrams per second at about 124 B of payload each, close to the 126 B of the derived typical case. Down is 7 % below: the 5 % loss removes that share of the snapshots, and the rest is the datagrams the relay held or reordered at the end of the run. The spike server always sends targets, so its snapshot datagrams are the typical size (137.5 KB over 296 relayed datagrams, about 465 B each).
+  Up matches the derived figure exactly: about 30 datagrams per second at about 124 B of payload each, close to the 126 B of the derived typical case. Down is 7 % below: the 5 % loss removes that share of the snapshots; the remaining gap is not explained (estimate, not measured). The spike server always sends targets, so its snapshot datagrams are the typical size (137.5 KB over 296 relayed datagrams, about 465 B each).
 - Connect phase, on its own (before the first applied snapshot): the client sent 10.0 KB in 13 datagrams, mostly padded 1,200 B `hello` datagrams, one per tick until the `welcome` was read; it received 5.4 KB in 9 datagrams (23 B challenge replies, the 1,200 B `welcome` datagrams and the first snapshot). Over the whole 10.4 s run these add about 1 KB/s up and 0.5 KB/s down, which is why the whole-run averages (4.5 KB/s up, 13.0 KB/s down) differ from the steady-state ones. This cost is paid once per connection.
 - Connect time, first `hello` to first applied snapshot: 403.3 ms. `TRANSPORT.md` says about three round trips; at 100 to 140 ms each that is 300 to 420 ms, which matches.
 - Test suite wall time: about 10.7 s (the 10 transport tests take 10.4 s, the three real-time ones run in parallel at about 10 s; the 21 server tests take 0.2 s). Five full runs passed.
@@ -500,7 +502,7 @@ SUMMARY role=client inputs_sent=92 snapshots_received=229 snapshots_applied=217 
 
 - Server side: the client's last send to the server's "slot freed: timeout" was 5.060 s (limit 4.5 to 5.3 s). Pass.
 - Client side: the client's own timeout came 5.062 s after the last datagram it read (limit 5.2 s). Pass. The client kept reading until the server freed the slot, then timed out on its own, without `close`. This is the C# timeout path of a connected client, which no Rust test reaches.
-- The server applied 91 inputs and the client created 92: the last one was in flight when the client went silent.
+- The server applied 91 inputs and the client created 92. Cause (derived): the only datagram carrying input 92 was lost (the relay dropped 5 datagrams toward the server in run B; that count is in the controller's ledger, not in this file), and the silent client never repeated it.
 
 ### Differences with the Rust client (Task 3b run, same defaults and seed)
 

@@ -36,7 +36,7 @@ These rules shape the whole project. Breaking them breaks replays, security or d
 |---|---|
 | Client | Unity 6000.6.11f1, C#, URP 17.6 rendering, Input System 1.20.1 |
 | Server | Rust, Cargo workspace (resolver 3) |
-| Network | Our own UDP layer in Rust and C#, with its packet envelope in the Protobuf schema. Fallback: KCP ([B1 decision](spikes/b1-network/FINDINGS.md#decision)) |
+| Network | Our own UDP layer in Rust and C#, with its packet envelope in the Protobuf schema. Fallback: KCP, with inputs on its unreliable channel ([B1 decision](spikes/b1-network/FINDINGS.md#decision)) |
 | Message serialization | Protobuf, also for replay files: `prost` 0.14.6 in Rust, Google.Protobuf 3.36.2 in C# ([B1 decision](spikes/b1-network/FINDINGS.md#decision)) |
 | Data | PostgreSQL and Redis, later |
 | Deployment | Docker, then Kubernetes and Agones, later |

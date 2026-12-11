@@ -216,6 +216,24 @@ namespace NetSpike.Tests
         }
 
         [Fact]
+        public void InputWindowOverflowDisconnects()
+        {
+            var h = new Harness();
+            h.Handshake();
+            for (int i = 0; i < 38; i++) h.Tick();
+            Assert.Equal(ClientState.Connected, h.Session.State);
+            h.Tick(); // the 39th tick without an ack: 38 inputs are unacked
+            Assert.Equal(ClientState.Disconnected, h.Session.State);
+            Assert.Equal(DisconnectReason.InputWindowOverflow, h.Session.Reason);
+            var datagrams = h.Sent.ConvertAll(b => ClientDatagram.Parser.ParseFrom(b));
+            var withInputs = datagrams.FindAll(d => d.Inputs.Count > 0);
+            Assert.Equal(38, withInputs[withInputs.Count - 1].Inputs.Count);
+            Assert.All(h.Sent, b => Assert.True(b.Length <= ClientSession.MaxDatagram));
+            Assert.Equal(5, datagrams.FindAll(d => d.Disconnect).Count);
+            Assert.Equal(5UL, h.R.DisconnectsSent);
+        }
+
+        [Fact]
         public void WelcomeWithPlayerIdAbove255IsDropped()
         {
             var h = new Harness();

@@ -36,13 +36,13 @@ These rules shape the whole project. Breaking them breaks replays, security or d
 |---|---|
 | Client | Unity 6000.6.11f1, C#, URP 17.6 rendering, Input System 1.20.1 |
 | Server | Rust, Cargo workspace (resolver 3) |
-| Network | UDP with a reliability layer. Library choice to be validated with a prototype |
-| Message serialization | To be decided (Protobuf considered) |
+| Network | Our own UDP layer in Rust and C#, with its packet envelope in the Protobuf schema. Fallback: KCP ([B1 decision](spikes/b1-network/FINDINGS.md#decision)) |
+| Message serialization | Protobuf, also for replay files: `prost` 0.14.6 in Rust, Google.Protobuf 3.36.2 in C# ([B1 decision](spikes/b1-network/FINDINGS.md#decision)) |
 | Data | PostgreSQL and Redis, later |
 | Deployment | Docker, then Kubernetes and Agones, later |
 | Project management | Notion |
 
-Architecture decisions are recorded in the Notion page "Décisions d'architecture (ADR)". The Rust, Unity and fixed-tick choices are still "Proposée" (proposed) there. Client-side prediction and network transport are "À trancher" (to be decided).
+Architecture decisions are recorded in the Notion page "Décisions d'architecture (ADR)". The Rust, Unity and fixed-tick choices are still "Proposée" (proposed) there. Client-side prediction is "À trancher" (to be decided). Network transport and message serialization are decided (ADR-005): see the [B1 decision](spikes/b1-network/FINDINGS.md#decision).
 
 ## Repository structure
 

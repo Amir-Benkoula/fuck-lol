@@ -5,6 +5,107 @@ Checked on 2026-12-09. Plan: [network-spike-b1](../../docs/superpowers/plans/202
 
 Rules for this file: every claim has a link; "not found" means I searched and found nothing (the search is named); text marked "derived" or "estimate" is my own reasoning, not a source. Dates are YYYY-MM-DD.
 
+## Decision
+
+Recorded on 2026-12-10. Amir decided the serialization and the transport on 2026-12-09 ([plan][d-plan]); Protobuf for replay files was settled on 2026-12-10 ([Replay files (B5)][d-replay]). The task sections below are the evidence.
+
+- **Serialization:** Protobuf (proto3), with `prost` 0.14.6 in Rust and Google.Protobuf 3.36.2 in C#, the versions the spike pins ([Versions and toolchain][d-t2-versions]).
+- **Transport:** our own UDP layer, written in Rust and in C#, built and tested against the checklist in [TRANSPORT.md][d-tm]. Its packet envelope is in the same Protobuf schema as the messages ([`schema/spike.proto`][d-schema]).
+- **Fallback:** KCP (a vendored kcp2k plus our own Rust framing), documented in [KCP: what kcp2k adds on top of raw KCP][d-kcp].
+- **Why not a library:** no transport library passed the hard requirements as written ([Ranking, Transport][d-rank]). That ranking predates the decision.
+- **Latency cost:** none per packet. No chosen item in TRANSPORT.md costs per packet, and the handshake costs connection time only ([TRANSPORT.md][d-tm], [open question 4][d-tm-oq]). The connect time was measured from the first `hello` to the first applied snapshot, through the relay: 403.3 ms with the Rust client and 407.4 ms with the C# client. That is about three round trips, as TRANSPORT.md expects ([Task 3b, measurements][d-3b-meas], [Task 4, differences][d-4-diff]).
+
+### Evidence
+
+- **Same values and same bytes in Rust and C# (Review Focus 1).** Each language writes the 14 [fixtures][d-fixtures], and the other decodes them to the same values; both encoders produce identical bytes. Tests: `decodes_csharp_fixtures` in [`codec.rs`][d-rs-codec] and `DecodesRustFixtures` in [`CodecTests.cs`][d-cs-codec] ([Task 2][d-t2-proven]).
+- **One schema for both languages.** [`schema/spike.proto`][d-schema] generates the Rust types through `prost-build`, run by [`rust/build.rs`][d-build-rs], and the C# types through `protoc` ([Task 2][d-t2-proven]).
+- **A 10-champion snapshot fits one datagram.** The largest server datagram during play is 539 B, 45 % of the 1,200 B limit; a typical one is 464 B. The largest client datagram, with the cap of 38 inputs, is 1,180 B. `snapshot_fits_one_datagram` in [`codec.rs`][d-rs-codec] asserts that both stay at or under 1,200 B ([Task 2, sizes][d-t2-sizes]).
+- **Bad input is dropped, never a crash (Review Focus 4).** No truncated, random or deeply nested input made the decoder panic (`decode_rejects_truncated_and_garbage` in [`codec.rs`][d-rs-codec]; [Task 2, Step 5][d-t2-garbage]). The server drops and counts 1,000 random datagrams, and its connected client keeps getting snapshots (`garbage_datagrams_are_dropped` in [`server.rs`][d-rs-server]).
+- **The handshake stores nothing before the cookie returns.** 1,000 padded `hello` datagrams with cookie 0, from 1,000 ports, create no slot and get one 23 B reply each (`spoofed_hello_allocates_nothing`). A full server ignores an 11th client, and the first 10 keep playing (`server_full_ignores_extra_hello`). Both are among the 21 server tests in [`server.rs`][d-rs-server] ([Task 3, tests][d-t3-tests]).
+- **Inputs arrive exactly once and in order under loss (Review Focus 2).** Through the relay (about 100 ms round trip, 5 % loss, and jitter that reorders datagrams), the client creates 300 inputs, the server applies 300, the client's highest ack is 300, and the relay drops datagrams in both directions (`reliable_inputs_survive_loss` in [`transport.rs`][d-rs-transport]; [Task 3b][d-3b-built]). The server applies only the input after the last one applied, so 300 applied means each input once, in order (derived).
+- **Stale snapshots are ignored (Review Focus 3).** The applied tick never goes down, at least one late snapshot is dropped, and at least 80 % of the snapshots sent are applied (`stale_snapshots_are_ignored` and `snapshot_not_newer_is_not_applied` in [`transport.rs`][d-rs-transport], `SnapshotNotNewerIsNotApplied` in [`ClientTests.cs`][d-cs-client]). In the manual runs, the Rust client applied 270 of 304 snapshots and the C# client 268 of 305 ([Task 3b, measurements][d-3b-meas], [Run A][d-4-runa]).
+- **A silent peer is detected (Review Focus 5).** The server frees a slot 5 s after its last accepted datagram, checked to the millisecond (`silent_peer_times_out` in [`server.rs`][d-rs-server]). Through the relay in real time, a silent client loses its slot after about 5 s. The Rust client reports a silent server within 5.2 s, by its timeout or its input window (`silent_peer_times_out` in [`transport.rs`][d-rs-transport]). In run B, the server freed the C# client's slot 5.060 s after the client's last send, and the C# client timed out 5.062 s after the last datagram it read ([Run B][d-4-runb]).
+- **The C# client works with the Rust server.** 13 xUnit tests pass: the 11 receive-check tests in [`ClientTests.cs`][d-cs-client] and the 2 codec tests ([Task 4][d-4-built]). In run A, through the relay, the Rust server applied all 300 inputs of the C# client, and the client saw them all acked ([Run A][d-4-runa]).
+- **The C# side builds at Unity's API level.** The generated types and the C# client build for `netstandard2.1` at C# 9, with 0 warnings and 0 errors ([`NetSpike.Unity.csproj`][d-cs-unity]; [Task 4][d-4-built]).
+- **Bandwidth and connect time per client.** In steady state, with IPv4 and UDP headers, a client receives 13.8 KB/s and sends 4.6 KB/s, with the Rust client and with the C# client alike; TRANSPORT.md derived 14.8 and 4.6 KB/s. Connecting takes 403.3 ms (Rust client) and 407.4 ms (C# client), and costs 10.0 KB up and 5.4 KB down, once per connection ([Task 3b, measurements][d-3b-meas], [Task 4, differences][d-4-diff]).
+- **Licenses.** `prost` is Apache-2.0 and Google.Protobuf BSD-3-Clause ([Serialization candidates][d-ser]). The four crates added in Task 3 are MIT OR Apache-2.0 ([Task 3, dependencies][d-t3-deps]).
+
+### Risks left open
+
+- **IL2CPP.** The `netstandard2.1` build proves the API surface and C# 9, not the behaviour at run time under IL2CPP ([Task 4][d-4-built]; [Task 2, IL2CPP][d-t2-il2cpp]). Google.Protobuf builds its descriptors by reflection over the generated properties, which [`Spike.cs`][d-cs-generated] names as strings (derived; [`ReflectionUtil.cs`][pb-reflutil]). Unity's code stripping cannot always detect reflection use, and `link.xml` or `[Preserve]` keeps the code ([Unity manual][unity-strip]). Check it with an IL2CPP player build when the Unity client resumes.
+- **C# allocations.** The C# client allocates about 2.2 KB per tick in steady state (2,156 B, about 65 KB/s), and nothing was optimised ([Task 4, differences][d-4-diff]). This is work for Unity's garbage collector, whose pauses kcp2k avoids with a segment pool (TRANSPORT.md [M23][d-tm-kcp]).
+- **Short `welcome`.** The C# client drops a `welcome` datagram shorter than 1,200 B, as TRANSPORT.md [M19][d-tm-kcp] asks. The Rust client lacks this check and accepts it ([Task 4, differences][d-4-diff]).
+- **Receive buffer.** The server requests a 1 MiB receive buffer and got it on macOS ([Task 3, receive buffer][d-t3-buffer]). Linux may cap the request (TRANSPORT.md [G3 and G4][d-tm-g]). The spike server prints the size it got, but does not warn when it is smaller, as G4 asks ([`rust/src/bin/server.rs`][d-bin-server]).
+- **Single runs on loopback.** The network measurements come from single runs on macOS loopback, through the relay's simulated network ([Task 3b, manual run][d-3b-run], [Run A][d-4-runa], [Run B][d-4-runb]). No run was made on a real network.
+- **Encryption and connect tokens.** Both are out of scope for B1. The cookie travels in clear, so an on-path attacker can read it, forge or replay datagrams, and inject inputs (TRANSPORT.md, [open question 10][d-tm-oq]).
+- **`prost` maintenance.** Its README flags it "passively-maintained", though releases continue: 0.14.6 came out on 2026-11-12 ([Serialization candidates][d-ser]).
+- **Other deferred items of [TRANSPORT.md][d-tm]:** C18 and G15 (a Windows server and a Windows run), C19 and G2 (IPv6), G8 (binding to all addresses), G16 (DNS) and E3 (a limit of peers per IP). G1, G9, E7, E10, A3 and A4 depend on the open questions below; A9 is left to the network (answer to question 11).
+
+### What B2 must build
+
+- **Schema location:** one `.proto` source in `protocol/` at the repository root ([README, principle 4][d-readme-principles]; [roadmap B2][d-roadmap-b2]). The spike's [`schema/spike.proto`][d-schema] is its starting point (derived). Keep its conventions: coordinates as raw Q32.32 integers ([roadmap A1][d-roadmap-a1]) in `sfixed64` fields, and `u8` values as `uint32`, where a value above 255 is a decode error ([TRANSPORT.md, packet envelope][d-tm-envelope]).
+- **Generation pipeline:**
+  - Rust: `prost-build`, run from a `build.rs` in `server/protocol`, as the spike's [`rust/build.rs`][d-build-rs] does ([roadmap B2][d-roadmap-b2]).
+  - C#: `protoc --csharp_out` into `client/Assets/`, when client work resumes ([roadmap B2][d-roadmap-b2]; [README, `protocol/`][d-readme-protocol]). Generated files are never edited by hand ([README, principle 7][d-readme-principles]).
+  - Versions: the spike's pins, that is `protoc` 29.3, `prost` and `prost-build` 0.14.6 (exact) and Google.Protobuf 3.36.2, with C# code at C# 9, the level Unity supports ([Versions and toolchain][d-t2-versions]).
+- **Open questions of TRANSPORT.md still to settle.** Amir's answers of 2026-12-09 leave five of them open for B2 ([open questions][d-tm-oq]):
+  - 2: create an input every tick, as the spike does, or only on a player command. The answer to question 1 (disconnect on window overflow) is revisited with it.
+  - 3: the congestion response. B1 has none, while RFC 8085 asks for one; every option other than a circuit breaker costs per packet.
+  - 6: whether a Unity client runs its network loop on its own thread, so that a main-thread stall over 5 s, such as a scene load, does not disconnect it.
+  - 7: whether a connection can move to a new address, or the client reconnects, as in B1.
+  - 10: when connect tokens and encryption come in, against slot squatting and the clear-text cookie.
+- **Follow-ups named in Amir's answers:** a `Reject` message, so that a refused client learns why (question 5), and the encryption whose authentication tag covers integrity, in place of a CRC32 (question 8).
+
+### Replay files (B5)
+
+Protobuf too. Amir let this proposal stand on 2026-12-10, and the roadmap already plans one serialization for network messages and replay files ([roadmap B1][d-roadmap-b1], [sync point 3][d-roadmap-sync]). Network messages and replays then share one schema source and one toolchain, already proven in Rust and in C# ([Task 2][d-t2-proven]). The replay checksum stays computed over the simulation state's fixed byte encoding ([roadmap][d-roadmap-adr], [`checksum.rs`][d-checksum]), never over Protobuf bytes, because Protobuf's output is not canonical ([protobuf.dev][d-pb-canonical]).
+
+[d-plan]: ../../docs/superpowers/plans/2026-12-05-network-spike-b1.md#candidates
+[d-replay]: #replay-files-b5
+[d-tm]: TRANSPORT.md
+[d-tm-kcp]: TRANSPORT.md#kcp-core-ikcpc-and-kcp2ks-kcpcs
+[d-tm-g]: TRANSPORT.md#kcp2k-open-issues-and-pull-requests
+[d-tm-envelope]: TRANSPORT.md#packet-envelope
+[d-tm-oq]: TRANSPORT.md#open-questions-for-amir
+[d-schema]: schema/spike.proto
+[d-build-rs]: rust/build.rs
+[d-bin-server]: rust/src/bin/server.rs
+[d-fixtures]: fixtures/
+[d-rs-codec]: rust/tests/codec.rs
+[d-rs-server]: rust/tests/server.rs
+[d-rs-transport]: rust/tests/transport.rs
+[d-cs-codec]: csharp/NetSpike.Tests/CodecTests.cs
+[d-cs-client]: csharp/NetSpike.Tests/ClientTests.cs
+[d-cs-unity]: csharp/NetSpike.Unity/NetSpike.Unity.csproj
+[d-cs-generated]: csharp/NetSpike/Generated/Spike.cs
+[d-kcp]: #kcp-what-kcp2k-adds-on-top-of-raw-kcp
+[d-rank]: #transport
+[d-ser]: #serialization-candidates
+[d-t2-proven]: #what-was-proven
+[d-t2-garbage]: #truncated-and-garbage-input-step-5
+[d-t2-sizes]: #sizes-step-6
+[d-t2-versions]: #versions-and-toolchain
+[d-t2-il2cpp]: #il2cpp
+[d-t3-tests]: #tests
+[d-t3-buffer]: #receive-buffer-obtained
+[d-t3-deps]: #dependencies
+[d-3b-built]: #what-was-built-1
+[d-3b-run]: #manual-run-release-binaries-defaults-seed-1-client-with-300-inputs
+[d-3b-meas]: #measurements
+[d-4-built]: #what-was-built-2
+[d-4-runa]: #run-a-release-binaries-defaults-seed-1-300-inputs-through-the-relay
+[d-4-runb]: #run-b---silent-after-3-a-silent-peer-both-ways
+[d-4-diff]: #differences-with-the-rust-client-task-3b-run-same-defaults-and-seed
+[d-readme-principles]: ../../README.md#principles-to-follow
+[d-readme-protocol]: ../../README.md#protocol
+[d-roadmap-a1]: ../../docs/server-roadmap.md#a1-simulation-foundation
+[d-roadmap-adr]: ../../docs/server-roadmap.md#decisions-to-record-in-the-adr-page
+[d-roadmap-b1]: ../../docs/server-roadmap.md#b1-network-spike-time-boxed-2-days-done
+[d-roadmap-b2]: ../../docs/server-roadmap.md#b2-protocol
+[d-roadmap-sync]: ../../docs/server-roadmap.md#sync-points-between-the-two-developers
+[d-checksum]: ../../server/sim-core/src/checksum.rs
+[d-pb-canonical]: https://protobuf.dev/programming-guides/serialization-not-canonical/
+
 ## Transport candidates
 
 Excluded before research (not re-checked): LiteNetLib, QUIC, renet. I found no evidence against those reasons.

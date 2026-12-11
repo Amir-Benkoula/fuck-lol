@@ -502,7 +502,7 @@ SUMMARY role=client inputs_sent=92 snapshots_received=229 snapshots_applied=217 
 
 - Server side: the client's last send to the server's "slot freed: timeout" was 5.060 s (limit 4.5 to 5.3 s). Pass.
 - Client side: the client's own timeout came 5.062 s after the last datagram it read (limit 5.2 s). Pass. The client kept reading until the server freed the slot, then timed out on its own, without `close`. This is the C# timeout path of a connected client, which no Rust test reaches.
-- The server applied 91 inputs and the client created 92. Cause (derived): the only datagram carrying input 92 was lost (the relay dropped 5 datagrams toward the server in run B; that count is in the controller's ledger, not in this file), and the silent client never repeated it.
+- The server applied 91 inputs and the client created 92. Cause (derived from the SUMMARY lines above): the only datagram carrying input 92 was lost on its way to the server, and the silent client never repeated it.
 
 ### Differences with the Rust client (Task 3b run, same defaults and seed)
 

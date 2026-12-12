@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Fixed, TICK_RATE, Vec2};
+use crate::{Fixed, NavGrid, TICK_RATE, Vec2};
 
 pub type PlayerId = u8;
 pub type EntityId = u32;
@@ -19,7 +19,7 @@ pub struct PlayerSpawn {
 pub struct MatchConfig {
     /// Stored for replays, unused until the first random mechanic.
     pub seed: u64,
-    pub map_size: Vec2,
+    pub nav: NavGrid,
     /// Units per second.
     pub champion_speed: Fixed,
     pub players: Vec<PlayerSpawn>,
@@ -36,14 +36,17 @@ pub struct Champion {
     pub id: EntityId,
     pub owner: PlayerId,
     pub position: Vec2,
+    /// The waypoint being walked to.
     pub move_target: Option<Vec2>,
+    /// Waypoints after `move_target`, next first. Non-empty implies `move_target` is `Some`.
+    pub path: Vec<Vec2>,
     pub speed_per_tick: Fixed,
 }
 
 #[derive(Clone, Debug)]
 pub struct World {
     pub(crate) tick: u64,
-    pub(crate) map_size: Vec2,
+    pub(crate) nav: NavGrid,
     pub(crate) champions: BTreeMap<EntityId, Champion>,
 }
 
@@ -56,12 +59,6 @@ fn clamp_to_map(p: Vec2, map_size: Vec2) -> Vec2 {
 
 impl World {
     pub fn new(config: &MatchConfig) -> World {
-        let max = Fixed::from_int(MAX_MAP_SIZE);
-        let axis_ok = |a: Fixed| a > Fixed::ZERO && a <= max;
-        assert!(
-            axis_ok(config.map_size.x) && axis_ok(config.map_size.y),
-            "map size must be within 1..={MAX_MAP_SIZE} units"
-        );
         assert!(
             config.champion_speed > Fixed::ZERO,
             "champion speed must be positive"
@@ -77,20 +74,27 @@ impl World {
                 spawn.player
             );
             let id = i as EntityId + 1;
+            let position = clamp_to_map(spawn.position, config.nav.size());
+            assert!(
+                config.nav.is_walkable(config.nav.cell_of(position)),
+                "player {} spawns on a blocked cell",
+                spawn.player
+            );
             champions.insert(
                 id,
                 Champion {
                     id,
                     owner: spawn.player,
-                    position: clamp_to_map(spawn.position, config.map_size),
+                    position,
                     move_target: None,
+                    path: Vec::new(),
                     speed_per_tick,
                 },
             );
         }
         World {
             tick: 0,
-            map_size: config.map_size,
+            nav: config.nav.clone(),
             champions,
         }
     }
@@ -99,30 +103,53 @@ impl World {
         self.tick
     }
 
+    pub fn nav(&self) -> &NavGrid {
+        &self.nav
+    }
+
     pub fn champion_of(&self, player: PlayerId) -> Option<&Champion> {
         self.champions.values().find(|c| c.owner == player)
     }
 
     pub fn step(&mut self, commands: &[(PlayerId, Command)]) {
-        let mut sorted = commands.to_vec();
-        sorted.sort_by_key(|(player, _)| *player); // stable: keeps each player's own order
-        for (player, command) in sorted {
+        // The last command of each player in this tick wins (F2): one find_path per champion at most.
+        let mut last = BTreeMap::new();
+        for &(player, command) in commands {
+            last.insert(player, command);
+        }
+        let map_size = self.nav.size();
+        for (player, command) in last {
             let Some(champion) = self.champions.values_mut().find(|c| c.owner == player) else {
                 continue;
             };
-            champion.move_target = match command {
-                Command::MoveTo(t) => Some(clamp_to_map(t, self.map_size)),
-                Command::Stop => None,
-            };
+            match command {
+                Command::MoveTo(t) => {
+                    let mut leg = self
+                        .nav
+                        .find_path(champion.position, clamp_to_map(t, map_size));
+                    champion.move_target = Some(leg.remove(0));
+                    champion.path = leg;
+                }
+                Command::Stop => {
+                    champion.move_target = None;
+                    champion.path.clear();
+                }
+            }
         }
         for champion in self.champions.values_mut() {
-            if let Some(target) = champion.move_target {
-                champion.position = champion
-                    .position
-                    .move_towards(target, champion.speed_per_tick);
-                if champion.position == target {
-                    champion.move_target = None;
-                }
+            let Some(target) = champion.move_target else {
+                continue;
+            };
+            let next = champion
+                .position
+                .move_towards(target, champion.speed_per_tick);
+            // Rounding can land a step on a wall corner: cancel such a step (F1).
+            if !self.nav.is_walkable(self.nav.cell_of(next)) {
+                continue;
+            }
+            champion.position = next;
+            if next == target {
+                champion.move_target = (!champion.path.is_empty()).then(|| champion.path.remove(0));
             }
         }
         self.tick += 1;
@@ -137,12 +164,12 @@ pub(crate) mod test_support {
         Vec2::new(Fixed::from_int(x), Fixed::from_int(y))
     }
 
-    /// 1000 x 1000 map, speed 300 (10 units per tick), seed 1,
+    /// 16 x 16 open cells (1024 x 1024 units), speed 300 (10 units per tick), seed 1,
     /// player 1 spawns at (0, 0), player 2 at (500, 500).
     pub fn config() -> MatchConfig {
         MatchConfig {
             seed: 1,
-            map_size: v(1000, 1000),
+            nav: NavGrid::open(16, 16),
             champion_speed: Fixed::from_int(300),
             players: vec![
                 PlayerSpawn {
@@ -162,6 +189,8 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::{config, v};
     use super::*;
+    use crate::Cell;
+    use crate::navgrid::test_support::{XorShift, grid, random_grid};
 
     #[test]
     fn new_world_spawns_one_champion_per_player() {
@@ -200,7 +229,7 @@ mod tests {
     fn targets_are_clamped_to_the_map() {
         let mut w = World::new(&config());
         w.step(&[(1, Command::MoveTo(v(-50, 20_000)))]);
-        assert_eq!(w.champion_of(1).unwrap().move_target, Some(v(0, 1000)));
+        assert_eq!(w.champion_of(1).unwrap().move_target, Some(v(0, 1024)));
     }
 
     #[test]
@@ -208,7 +237,7 @@ mod tests {
         let mut w = World::new(&config());
         let target = Vec2::new(Fixed::from_raw(i64::MIN), Fixed::from_raw(i64::MAX));
         w.step(&[(1, Command::MoveTo(target))]);
-        assert_eq!(w.champion_of(1).unwrap().move_target, Some(v(0, 1000)));
+        assert_eq!(w.champion_of(1).unwrap().move_target, Some(v(0, 1024)));
     }
 
     #[test]
@@ -241,14 +270,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "map size")]
-    fn oversized_maps_are_rejected() {
-        let mut c = config();
-        c.map_size = v(MAX_MAP_SIZE + 1, 1000);
-        let _ = World::new(&c);
-    }
-
-    #[test]
     fn last_command_wins_in_a_large_interleaved_batch() {
         let mut c = config();
         c.players.push(PlayerSpawn {
@@ -271,7 +292,7 @@ mod tests {
     #[test]
     fn hostile_corner_target_on_the_largest_map_does_not_overflow() {
         let mut c = config();
-        c.map_size = v(MAX_MAP_SIZE, MAX_MAP_SIZE);
+        c.nav = NavGrid::open(256, 256);
         let mut w = World::new(&c);
         let huge = Fixed::from_raw(i64::MAX);
         w.step(&[(1, Command::MoveTo(Vec2::new(huge, huge)))]);
@@ -291,5 +312,162 @@ mod tests {
         let mut c = config();
         c.champion_speed = Fixed::ZERO;
         let _ = World::new(&c);
+    }
+
+    fn walls() -> NavGrid {
+        grid(&["....#...", "....#...", "........"])
+    }
+
+    fn spawn_at(nav: NavGrid, cell: Cell) -> MatchConfig {
+        let position = nav.center_of(cell);
+        MatchConfig {
+            seed: 1,
+            nav,
+            champion_speed: Fixed::from_int(300),
+            players: vec![PlayerSpawn {
+                player: 1,
+                position,
+            }],
+        }
+    }
+
+    #[test]
+    fn an_open_field_walks_exactly_like_before() {
+        let mut w = World::new(&config());
+        let target = v(900, 600);
+        w.step(&[(1, Command::MoveTo(target))]);
+        let mut before = v(0, 0);
+        for _ in 0..200 {
+            let now = w.champion_of(1).unwrap().position;
+            assert_eq!(now, before.move_towards(target, Fixed::from_int(10)));
+            if now == target {
+                break;
+            }
+            before = now;
+            w.step(&[]);
+        }
+        assert_eq!(w.champion_of(1).unwrap().position, target);
+    }
+
+    #[test]
+    fn a_champion_walks_around_a_wall_and_arrives() {
+        let nav = walls();
+        let target = nav.center_of(Cell::new(7, 0));
+        let mut w = World::new(&spawn_at(nav.clone(), Cell::new(0, 0)));
+        w.step(&[(1, Command::MoveTo(target))]);
+        for _ in 0..200 {
+            let c = w.champion_of(1).unwrap();
+            assert!(nav.is_walkable(nav.cell_of(c.position)));
+            if c.position == target {
+                break;
+            }
+            w.step(&[]);
+        }
+        let c = w.champion_of(1).unwrap();
+        assert_eq!(c.position, target);
+        assert_eq!(c.move_target, None);
+        assert!(c.path.is_empty());
+    }
+
+    #[test]
+    fn an_unreachable_target_stops_at_the_closest_reachable_cell() {
+        let nav = grid(&["..#.."]);
+        let mut w = World::new(&spawn_at(nav.clone(), Cell::new(0, 0)));
+        w.step(&[(1, Command::MoveTo(v(300, 32)))]);
+        for _ in 0..60 {
+            w.step(&[]);
+        }
+        let c = w.champion_of(1).unwrap();
+        assert_eq!((c.position, c.move_target), (v(96, 32), None));
+    }
+
+    #[test]
+    fn stop_clears_the_waypoints() {
+        let nav = walls();
+        let target = nav.center_of(Cell::new(7, 0));
+        let mut w = World::new(&spawn_at(nav, Cell::new(0, 0)));
+        w.step(&[(1, Command::MoveTo(target))]);
+        assert!(!w.champion_of(1).unwrap().path.is_empty());
+        w.step(&[(1, Command::Stop)]);
+        let c = w.champion_of(1).unwrap();
+        assert!(c.move_target.is_none() && c.path.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "blocked")]
+    fn spawning_on_a_blocked_cell_is_rejected() {
+        let nav = grid(&["#."]);
+        let _ = World::new(&spawn_at(nav, Cell::new(0, 0)));
+    }
+
+    #[test]
+    fn a_step_into_a_wall_is_cancelled() {
+        // Cell (1,0) is a wall; the champion is 10 units from it, so a 10-unit step ends inside it.
+        let nav = grid(&[".#"]);
+        let mut w = World::new(&spawn_at(nav, Cell::new(0, 0)));
+        w.champions.get_mut(&1).unwrap().position = v(54, 32);
+        let c = w.champions.get_mut(&1).unwrap();
+        c.move_target = Some(v(100, 32));
+        c.path = vec![v(110, 32)];
+        let before = c.clone();
+        w.step(&[]);
+        assert_eq!(w.champion_of(1).unwrap(), &before);
+    }
+
+    #[test]
+    fn random_commands_never_put_a_champion_in_a_wall() {
+        let nav = random_grid(3, 16, 16, 30);
+        let walkable: Vec<Cell> = (0..16)
+            .flat_map(|row| (0..16).map(move |col| Cell::new(col, row)))
+            .filter(|&c| nav.is_walkable(c))
+            .collect();
+        let players = (0..3)
+            .map(|i| PlayerSpawn {
+                player: i as u8 + 1,
+                position: nav.center_of(walkable[i]),
+            })
+            .collect();
+        let config = MatchConfig {
+            seed: 1,
+            nav: nav.clone(),
+            champion_speed: Fixed::from_int(300),
+            players,
+        };
+        let run = || {
+            let mut rng = XorShift(99);
+            let mut w = World::new(&config);
+            let (mut saw_min, mut saw_max) = (false, false);
+            for _ in 0..2000 {
+                let mut commands = Vec::new();
+                for player in 1..=3u8 {
+                    match rng.next_u64() % 40 {
+                        0 | 1 => {
+                            let mut axis = || match rng.next_u64() % 8 {
+                                0 => {
+                                    saw_min = true;
+                                    Fixed::from_raw(i64::MIN)
+                                }
+                                1 => {
+                                    saw_max = true;
+                                    Fixed::from_raw(i64::MAX)
+                                }
+                                _ => Fixed::from_raw(rng.next_u64() as i64 >> 20),
+                            };
+                            let (x, y) = (axis(), axis());
+                            commands.push((player, Command::MoveTo(Vec2::new(x, y))));
+                        }
+                        2 => commands.push((player, Command::Stop)),
+                        _ => {}
+                    }
+                }
+                w.step(&commands);
+                for c in w.champions.values() {
+                    assert!(nav.is_walkable(nav.cell_of(c.position)));
+                }
+            }
+            assert!(saw_min && saw_max);
+            w.checksum()
+        };
+        assert_eq!(run(), run());
     }
 }

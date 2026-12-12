@@ -1,8 +1,8 @@
-use sim_core::{Command, Fixed, MatchConfig, PlayerCommand, PlayerSpawn, Replay, Vec2};
+use sim_core::{Command, Fixed, MatchConfig, NavGrid, PlayerCommand, PlayerSpawn, Replay, Vec2};
 
 /// Checksum of `scenario()` after 900 ticks (30 seconds).
 /// If this value changes, the simulation changed: explain why in the commit message.
-const GOLDEN_CHECKSUM: u64 = 4797111903158174817;
+const GOLDEN_CHECKSUM: u64 = 10594735437555255734;
 
 fn v(x: i32, y: i32) -> Vec2 {
     Vec2::new(Fixed::from_int(x), Fixed::from_int(y))
@@ -20,7 +20,7 @@ fn scenario() -> Replay {
     Replay {
         config: MatchConfig {
             seed: 42,
-            map_size: v(14_000, 14_000),
+            nav: NavGrid::open(219, 219),
             champion_speed: Fixed::from_int(345),
             players: vec![
                 PlayerSpawn {
@@ -57,7 +57,7 @@ fn golden_replay_checksum() {
 /// Fold of the checksums of `scenario()` after every 30 ticks (each second), from tick 30 to 900.
 /// It catches simulation changes that a later snap-to-target erases from the final state.
 /// If this value changes, the simulation changed: explain why in the commit message.
-const GOLDEN_TRAIL: u64 = 16476621975948735973;
+const GOLDEN_TRAIL: u64 = 12588907234081821224;
 
 #[test]
 fn golden_replay_checksum_trail() {

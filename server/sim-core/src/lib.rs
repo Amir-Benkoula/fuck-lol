@@ -10,11 +10,13 @@
 
 mod checksum;
 mod fixed;
+mod navgrid;
 mod replay;
 mod vec2;
 mod world;
 
 pub use fixed::Fixed;
+pub use navgrid::{CELL_SIZE, Cell, MapError, NavGrid};
 pub use replay::{PlayerCommand, Replay};
 pub use vec2::Vec2;
 pub use world::{

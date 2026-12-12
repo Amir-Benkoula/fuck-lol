@@ -11,6 +11,7 @@
 mod checksum;
 mod fixed;
 mod navgrid;
+mod pathfind;
 mod replay;
 mod sightline;
 mod vec2;

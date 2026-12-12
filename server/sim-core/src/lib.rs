@@ -12,6 +12,7 @@ mod checksum;
 mod fixed;
 mod navgrid;
 mod replay;
+mod sightline;
 mod vec2;
 mod world;
 

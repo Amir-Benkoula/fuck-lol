@@ -19,7 +19,7 @@ pub const MAX_CELLS_PER_AXIS: u32 = 256;
 const _: () = assert!(MAX_CELLS_PER_AXIS as i32 * CELL_SIZE == MAX_MAP_SIZE);
 
 /// Raw fixed-point length of one cell.
-const CELL_RAW: i64 = (CELL_SIZE as i64) << Fixed::FRAC_BITS;
+pub(crate) const CELL_RAW: i64 = (CELL_SIZE as i64) << Fixed::FRAC_BITS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cell {

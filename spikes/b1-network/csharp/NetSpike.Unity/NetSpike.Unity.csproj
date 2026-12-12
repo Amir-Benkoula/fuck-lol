@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Build-only proof that the client compiles for Unity: netstandard2.1, C# 9. No code of its own. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- macOS AppleDouble files on the external disk -->
+    <Compile Remove="**/._*" />
+    <Compile Include="../NetSpike/Generated/Spike.cs" Link="Generated/Spike.cs" />
+    <Compile Include="../NetSpike/ClientSession.cs" Link="ClientSession.cs" />
+    <Compile Include="../NetSpike/Client.cs" Link="Client.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+  </ItemGroup>
+
+</Project>

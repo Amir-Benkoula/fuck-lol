@@ -1,11 +1,12 @@
 //! A* over the cells of a `NavGrid`: integer costs only, ties never depend on insertion order.
 
+use crate::Fixed;
 use crate::navgrid::{Cell, NavGrid};
+use crate::vec2::Vec2;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 /// Neighbour order: N, E, S, W, NE, SE, SW, NW as (dcol, drow).
-#[allow(dead_code)] // used by Task 4/5; remove when they land
 const STEPS: [(i64, i64); 8] = [
     (0, -1),
     (1, 0),
@@ -17,7 +18,6 @@ const STEPS: [(i64, i64); 8] = [
     (-1, -1),
 ];
 
-#[allow(dead_code)] // used by Task 4/5; remove when they land
 impl NavGrid {
     /// The walkable cell closest to `cell` (squared distance between cell indices),
     /// `cell` itself if walkable. Ties: lowest row, then lowest column.
@@ -38,6 +38,42 @@ impl NavGrid {
             }
         }
         best.expect("a NavGrid always has a walkable cell").1
+    }
+
+    /// Waypoints from `from` to `to` (clamped into the grid), each in line of sight of the
+    /// previous one; never empty, the last is the destination. A blocked or unreachable
+    /// target ends at a walkable cell center. Panics if `from` is on a blocked cell.
+    pub fn find_path(&self, from: Vec2, to: Vec2) -> Vec<Vec2> {
+        let size = self.size();
+        let to = Vec2::new(
+            Fixed::from_raw(to.x.raw().clamp(0, size.x.raw())),
+            Fixed::from_raw(to.y.raw().clamp(0, size.y.raw())),
+        );
+        let goal = self.cell_of(to);
+        let cells = self.cell_path(self.cell_of(from), goal);
+        let last = *cells.last().expect("a cell path is never empty");
+        let destination = if last == goal && self.is_walkable(goal) {
+            to
+        } else {
+            self.center_of(last)
+        };
+
+        let inner = cells.len().saturating_sub(1).max(1);
+        let candidates = cells[1..inner]
+            .iter()
+            .map(|&c| self.center_of(c))
+            .chain([destination]);
+        let (mut anchor, mut pending, mut path) = (from, None, Vec::new());
+        for candidate in candidates {
+            if !self.line_of_sight(anchor, candidate) {
+                // Consecutive cells are valid steps, so the new anchor sees `candidate`.
+                anchor = pending.expect("the anchor always sees the next cell center");
+                path.push(anchor);
+            }
+            pending = Some(candidate);
+        }
+        path.push(destination);
+        path
     }
 
     /// Cells from `start` to the cell reached, both included. A blocked goal is replaced
@@ -118,6 +154,8 @@ impl NavGrid {
 mod tests {
     use crate::navgrid::test_support::{XorShift, grid, random_grid};
     use crate::navgrid::{Cell, NavGrid};
+    use crate::world::test_support::v;
+    use crate::{Fixed, Vec2};
     use std::collections::BTreeSet;
 
     fn c(col: u32, row: u32) -> Cell {
@@ -281,6 +319,87 @@ mod tests {
             assert_eq!(path.last(), Some(&goal));
             let cost: u32 = path.windows(2).map(|w| step_cost(w[0], w[1])).sum();
             assert_eq!(cost, expected, "{start:?} -> {goal:?}");
+        }
+    }
+
+    #[test]
+    fn open_field_is_one_straight_leg() {
+        let g = NavGrid::open(16, 16);
+        assert_eq!(g.find_path(v(10, 10), v(900, 500)), vec![v(900, 500)]);
+    }
+
+    #[test]
+    fn the_target_is_clamped_into_the_grid() {
+        assert_eq!(
+            NavGrid::open(16, 16).find_path(v(10, 10), v(5000, -5000)),
+            vec![v(1024, 0)]
+        );
+    }
+
+    #[test]
+    fn the_path_bends_around_a_wall_and_is_smoothed() {
+        let g = grid(&["......", "..#...", "..#...", "......"]);
+        let (from, to) = (v(32, 160), v(352, 160));
+        let path = g.find_path(from, to);
+        assert_eq!(*path.last().unwrap(), to);
+        assert!(path.len() >= 2);
+        assert!(path.len() < g.cell_path(g.cell_of(from), g.cell_of(to)).len() - 1);
+        let mut anchor = from;
+        for p in path {
+            assert!(g.line_of_sight(anchor, p));
+            anchor = p;
+        }
+    }
+
+    #[test]
+    fn a_target_inside_a_wall_goes_to_the_nearest_walkable_cell_center() {
+        let g = grid(&["...", ".#.", "..."]);
+        assert_eq!(
+            *g.find_path(v(32, 32), v(96, 96)).last().unwrap(),
+            v(96, 32)
+        );
+    }
+
+    #[test]
+    fn an_unreachable_target_ends_at_the_closest_reachable_cell_center() {
+        let g = grid(&["..#.."]);
+        assert_eq!(g.find_path(v(32, 32), v(300, 32)), vec![v(96, 32)]);
+    }
+
+    #[test]
+    fn extreme_targets_do_not_panic() {
+        let g = grid(&["..#..", "....."]);
+        let t = Vec2::new(Fixed::from_raw(i64::MIN), Fixed::from_raw(i64::MAX));
+        let path = g.find_path(v(32, 32), t);
+        assert!(g.is_walkable(g.cell_of(*path.last().unwrap())));
+    }
+
+    #[test]
+    #[should_panic(expected = "blocked")]
+    fn starting_on_a_blocked_cell_is_rejected() {
+        grid(&["#."]).find_path(v(32, 32), v(96, 32));
+    }
+
+    #[test]
+    fn every_leg_has_line_of_sight_on_random_maps() {
+        let g = random_grid(21, 32, 32, 30);
+        let mut rng = XorShift(0x5e9);
+        let mut coord = || Fixed::from_raw((rng.next_u64() % (2048u64 << 32)) as i64);
+        let mut checked = 0;
+        while checked < 200 {
+            let from = Vec2::new(coord(), coord());
+            let to = Vec2::new(coord(), coord());
+            if !g.is_walkable(g.cell_of(from)) {
+                continue;
+            }
+            checked += 1;
+            let path = g.find_path(from, to);
+            let mut anchor = from;
+            for p in &path {
+                assert!(g.line_of_sight(anchor, *p), "{anchor:?} -> {p:?}");
+                anchor = *p;
+            }
+            assert!(g.is_walkable(g.cell_of(anchor)));
         }
     }
 }

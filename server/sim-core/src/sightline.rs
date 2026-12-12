@@ -101,6 +101,14 @@ mod tests {
     }
 
     #[test]
+    fn a_slanted_segment_checks_only_the_cells_it_crosses() {
+        assert!(grid(&["..", "#."]).line_of_sight(v(32, 10), v(96, 100)));
+        assert!(!grid(&["..", "#."]).line_of_sight(v(10, 32), v(100, 96)));
+        // shallow: crosses x = 64 first
+        assert!(grid(&["...", "#.."]).line_of_sight(v(54, 44), v(154, 74)));
+    }
+
+    #[test]
     fn running_along_a_cell_border_belongs_to_the_positive_side_cell() {
         let g = grid(&["#.", "#."]);
         assert!(g.line_of_sight(v(64, 10), v(64, 100)));

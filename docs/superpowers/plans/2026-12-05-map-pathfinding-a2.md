@@ -626,6 +626,6 @@ Each is a known limit, not a bug. None blocks A2.
 - Head-on champions in a corridor stay stuck (D6). Sliding or pushing comes later if playtests show it matters.
 - A champion that arrives next to a stationary champion standing on its target keeps pushing against it forever (its `move_target` is never cleared).
 - Leftover movement at a waypoint is lost, so a path with many bends is slightly slower than the speed implies.
-- No limit on how often a player may send `MoveTo`: each one can cost up to a full search of 65 536 cells. Rate limiting belongs to the network layer (B-phase).
+- No limit on how often a player may send `MoveTo`: each one can cost up to a full search of 65 536 cells. Measured at the final review (release build, one developer Mac): a search over a whole 256 × 256 map takes about 10 ms, so ten in one tick take about 100 ms, three tick budgets; ten long moves on an open map take about 2 ms. The bound (a `MoveTo` rate limit in the network layer, or a limit inside `sim-core`) is chosen before `game-server` (B3) runs a full-size map.
 - No moving obstacles, no per-unit radius against walls, no path cache.
 - The map's identity is not part of the replay yet; replay files (B5) must carry a map fingerprint.

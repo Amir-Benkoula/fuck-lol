@@ -6,7 +6,7 @@
 
 ## Status
 
-The monorepo is initialized. The server has its first crate, `sim-core`: deterministic movement, state checksum and replays.
+The monorepo is initialized. The server has its first crate, `sim-core`: deterministic movement, pathfinding around walls, champion collision, state checksum and replays.
 
 | Exists today | Planned, not created yet |
 |---|---|

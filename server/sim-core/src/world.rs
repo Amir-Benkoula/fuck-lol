@@ -120,7 +120,7 @@ impl World {
     }
 
     pub fn step(&mut self, commands: &[(PlayerId, Command)]) {
-        // The last command of each player in this tick wins (F2): one find_path per champion at most.
+        // The last command of each player in this tick wins: one find_path per champion at most.
         let mut last = BTreeMap::new();
         for &(player, command) in commands {
             last.insert(player, command);
@@ -155,7 +155,8 @@ impl World {
             let next = champion
                 .position
                 .move_towards(target, champion.speed_per_tick);
-            // Rounding can land a step on a wall corner: cancel such a step (F1).
+            // Rounding can land a step on a wall corner: cancel such a step.
+            // The champion then waits where it is until its player sends a new command.
             if !self.nav.is_walkable(self.nav.cell_of(next)) {
                 continue;
             }
@@ -478,6 +479,34 @@ mod tests {
     }
 
     #[test]
+    fn waypoints_are_walked_in_order_and_reached_exactly() {
+        let nav = grid(&["........", "#######.", "........", ".#######", "........"]);
+        let (start, target) = (
+            nav.center_of(Cell::new(0, 0)),
+            nav.center_of(Cell::new(7, 4)),
+        );
+        let expected = nav.find_path(start, target);
+        assert_eq!(expected.len(), 5);
+        let mut w = World::new(&spawn_at(nav, Cell::new(0, 0)));
+        w.step(&[(1, Command::MoveTo(target))]);
+        let mut seen = vec![w.champion_of(1).unwrap().move_target.unwrap()];
+        for _ in 0..500 {
+            let before = w.champion_of(1).unwrap().move_target;
+            if before.is_none() {
+                break;
+            }
+            w.step(&[]);
+            let c = w.champion_of(1).unwrap();
+            if c.move_target != before {
+                assert_eq!(c.position, before.unwrap());
+                seen.extend(c.move_target);
+            }
+        }
+        assert_eq!(seen, expected);
+        assert_eq!(w.champion_of(1).unwrap().position, target);
+    }
+
+    #[test]
     fn head_on_champions_never_get_closer_than_two_radii() {
         let run = || {
             let mut w = two_at(v(100, 500), v(700, 500));
@@ -485,15 +514,21 @@ mod tests {
                 (1, Command::MoveTo(v(700, 500))),
                 (2, Command::MoveTo(v(100, 500))),
             ]);
+            let mut smallest = Fixed::from_raw(i64::MAX);
             for _ in 0..300 {
                 let a = w.champion_of(1).unwrap().position;
                 let b = w.champion_of(2).unwrap().position;
                 assert!(a.distance_squared(b) >= Fixed::from_int(3600));
+                smallest = smallest.min(a.distance_squared(b));
                 w.step(&[]);
             }
             let a = w.champion_of(1).unwrap().position;
             let b = w.champion_of(2).unwrap().position;
             assert!(a.distance_squared(b) >= Fixed::from_int(3600));
+            smallest = smallest.min(a.distance_squared(b));
+            // They really met: both walked, and the closest approach is exactly two radii.
+            assert_eq!((a, b), (v(370, 500), v(430, 500)));
+            assert_eq!(smallest, Fixed::from_int(3600));
             w.checksum()
         };
         assert_eq!(run(), run());
@@ -588,6 +623,11 @@ mod tests {
                 w.step(&commands);
                 for c in w.champions.values() {
                     assert!(nav.is_walkable(nav.cell_of(c.position)));
+                    // Waypoints walked out of order would leave a target behind a wall.
+                    assert!(
+                        c.move_target
+                            .is_none_or(|t| nav.line_of_sight(c.position, t))
+                    );
                 }
             }
             assert!(saw_min && saw_max);

@@ -171,6 +171,19 @@ mod tests {
     }
 
     #[test]
+    fn equal_f_prefers_the_lower_h() {
+        let path = NavGrid::open(3, 3).cell_path(c(0, 0), c(2, 1));
+        assert_eq!(path, vec![c(0, 0), c(1, 1), c(2, 1)]);
+    }
+
+    #[test]
+    fn closest_reachable_cell_ties_break_by_cost_then_index() {
+        let g = grid(&[".....", ".###.", ".#.#.", ".###.", "....."]);
+        assert_eq!(g.cell_path(c(0, 0), c(2, 2)).last(), Some(&c(2, 0)));
+        assert_eq!(g.cell_path(c(0, 1), c(2, 2)).last(), Some(&c(0, 2)));
+    }
+
+    #[test]
     fn straight_corridor() {
         let path = NavGrid::open(10, 1).cell_path(c(0, 0), c(9, 0));
         assert_eq!(path, (0..10).map(|x| c(x, 0)).collect::<Vec<_>>());

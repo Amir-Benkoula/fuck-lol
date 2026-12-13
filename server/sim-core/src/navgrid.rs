@@ -312,6 +312,7 @@ mod tests {
             format!("{H}size 99999999999999999999 1\n.\n"),
             format!("{H}size -1 1\n.\n"),
             format!("{H}size 1 1 1\n.\n"),
+            format!("{H}size +1 1\n.\n"),     // a leading plus
             format!("{H}size 2 2\n..\n"),     // missing row
             format!("{H}size 2 1\n.\n"),      // short row
             format!("{H}size 2 1\n...\n"),    // long row

@@ -23,6 +23,7 @@ impl Vec2 {
         self.length_squared().sqrt()
     }
 
+    /// Inputs must be map points (see `length_squared`): points far outside the map overflow and panic, so callers clamp client points first.
     pub fn distance_squared(self, other: Vec2) -> Fixed {
         (other - self).length_squared()
     }

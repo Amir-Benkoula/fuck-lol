@@ -22,6 +22,7 @@ fn scenario() -> Replay {
             seed: 42,
             nav: NavGrid::open(219, 219),
             champion_speed: Fixed::from_int(345),
+            champion_radius: Fixed::from_int(30),
             players: vec![
                 PlayerSpawn {
                     player: 1,

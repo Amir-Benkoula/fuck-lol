@@ -22,6 +22,8 @@ pub struct MatchConfig {
     pub nav: NavGrid,
     /// Units per second.
     pub champion_speed: Fixed,
+    /// Units. Champions never end a step closer than twice this to another champion.
+    pub champion_radius: Fixed,
     pub players: Vec<PlayerSpawn>,
 }
 
@@ -47,6 +49,7 @@ pub struct Champion {
 pub struct World {
     pub(crate) tick: u64,
     pub(crate) nav: NavGrid,
+    pub(crate) champion_radius: Fixed,
     pub(crate) champions: BTreeMap<EntityId, Champion>,
 }
 
@@ -62,6 +65,10 @@ impl World {
         assert!(
             config.champion_speed > Fixed::ZERO,
             "champion speed must be positive"
+        );
+        assert!(
+            config.champion_radius > Fixed::ZERO && config.champion_radius <= Fixed::from_int(32),
+            "champion radius must be in (0, 32]"
         );
         let speed_per_tick = config.champion_speed / Fixed::from_int(TICK_RATE as i32);
 
@@ -95,6 +102,7 @@ impl World {
         World {
             tick: 0,
             nav: config.nav.clone(),
+            champion_radius: config.champion_radius,
             champions,
         }
     }
@@ -136,7 +144,11 @@ impl World {
                 }
             }
         }
-        for champion in self.champions.values_mut() {
+        let min_gap = self.champion_radius * Fixed::from_int(2);
+        let min_gap_squared = min_gap * min_gap;
+        let ids: Vec<EntityId> = self.champions.keys().copied().collect();
+        for id in ids {
+            let champion = &self.champions[&id];
             let Some(target) = champion.move_target else {
                 continue;
             };
@@ -147,6 +159,17 @@ impl World {
             if !self.nav.is_walkable(self.nav.cell_of(next)) {
                 continue;
             }
+            // Only a step that closes in on a too-near champion is blocked, so overlapping champions can separate (D6).
+            let blocked = self.champions.values().any(|o| {
+                let after = next.distance_squared(o.position);
+                o.id != id
+                    && after < min_gap_squared
+                    && after < champion.position.distance_squared(o.position)
+            });
+            if blocked {
+                continue;
+            }
+            let champion = self.champions.get_mut(&id).expect("id taken from the map");
             champion.position = next;
             if next == target {
                 champion.move_target = (!champion.path.is_empty()).then(|| champion.path.remove(0));
@@ -171,6 +194,7 @@ pub(crate) mod test_support {
             seed: 1,
             nav: NavGrid::open(16, 16),
             champion_speed: Fixed::from_int(300),
+            champion_radius: Fixed::from_int(30),
             players: vec![
                 PlayerSpawn {
                     player: 1,
@@ -324,6 +348,7 @@ mod tests {
             seed: 1,
             nav,
             champion_speed: Fixed::from_int(300),
+            champion_radius: Fixed::from_int(30),
             players: vec![PlayerSpawn {
                 player: 1,
                 position,
@@ -414,6 +439,82 @@ mod tests {
         assert_eq!(w.champion_of(1).unwrap(), &before);
     }
 
+    /// Open 16 x 16 map, radius 30; player 1 on `a` (id 1), player 2 on `b` (id 2).
+    fn two_at(a: Vec2, b: Vec2) -> World {
+        let mut c = config();
+        c.players[0].position = a;
+        c.players[1].position = b;
+        World::new(&c)
+    }
+
+    #[test]
+    fn champions_cannot_walk_through_each_other() {
+        let mut w = two_at(v(100, 500), v(400, 500));
+        w.step(&[(1, Command::MoveTo(v(700, 500)))]);
+        for _ in 0..99 {
+            w.step(&[]);
+        }
+        let c = w.champion_of(1).unwrap();
+        assert_eq!(c.position, v(340, 500));
+        assert_eq!(c.move_target, Some(v(700, 500)));
+    }
+
+    #[test]
+    fn overlapping_champions_can_separate() {
+        let mut w = two_at(v(500, 500), v(500, 500));
+        w.step(&[(1, Command::MoveTo(v(900, 500)))]);
+        assert_eq!(w.champion_of(1).unwrap().position, v(510, 500));
+    }
+
+    #[test]
+    fn the_lower_id_moves_first() {
+        let mut w = two_at(v(100, 500), v(170, 500));
+        w.step(&[
+            (1, Command::MoveTo(v(700, 500))),
+            (2, Command::MoveTo(v(0, 500))),
+        ]);
+        assert_eq!(w.champion_of(1).unwrap().position, v(110, 500));
+        assert_eq!(w.champion_of(2).unwrap().position, v(170, 500));
+    }
+
+    #[test]
+    fn head_on_champions_never_get_closer_than_two_radii() {
+        let run = || {
+            let mut w = two_at(v(100, 500), v(700, 500));
+            w.step(&[
+                (1, Command::MoveTo(v(700, 500))),
+                (2, Command::MoveTo(v(100, 500))),
+            ]);
+            for _ in 0..300 {
+                let a = w.champion_of(1).unwrap().position;
+                let b = w.champion_of(2).unwrap().position;
+                assert!(a.distance_squared(b) >= Fixed::from_int(3600));
+                w.step(&[]);
+            }
+            let a = w.champion_of(1).unwrap().position;
+            let b = w.champion_of(2).unwrap().position;
+            assert!(a.distance_squared(b) >= Fixed::from_int(3600));
+            w.checksum()
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    #[should_panic(expected = "champion radius")]
+    fn a_zero_radius_is_rejected() {
+        let mut c = config();
+        c.champion_radius = Fixed::ZERO;
+        let _ = World::new(&c);
+    }
+
+    #[test]
+    #[should_panic(expected = "champion radius")]
+    fn a_radius_above_half_a_cell_is_rejected() {
+        let mut c = config();
+        c.champion_radius = Fixed::from_int(33);
+        let _ = World::new(&c);
+    }
+
     #[test]
     fn random_commands_never_put_a_champion_in_a_wall() {
         let nav = random_grid(3, 16, 16, 30);
@@ -431,6 +532,7 @@ mod tests {
             seed: 1,
             nav: nav.clone(),
             champion_speed: Fixed::from_int(300),
+            champion_radius: Fixed::from_int(30),
             players,
         };
         let run = || {

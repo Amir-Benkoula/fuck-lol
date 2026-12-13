@@ -15,8 +15,16 @@ impl Vec2 {
     }
 
     /// Coordinates within `MAX_MAP_SIZE` (16 384) keep `x² + y²` at most 2²⁹, against the Q32.32 limit of 2³¹: raising `MAX_MAP_SIZE` above 32 767 would overflow here.
+    pub fn length_squared(self) -> Fixed {
+        self.x * self.x + self.y * self.y
+    }
+
     pub fn length(self) -> Fixed {
-        (self.x * self.x + self.y * self.y).sqrt()
+        self.length_squared().sqrt()
+    }
+
+    pub fn distance_squared(self, other: Vec2) -> Fixed {
+        (other - self).length_squared()
     }
 
     pub fn distance(self, other: Vec2) -> Fixed {
@@ -66,6 +74,12 @@ mod tests {
     fn length_and_distance() {
         assert_eq!(v(3, 4).length(), Fixed::from_int(5));
         assert_eq!(v(1, 1).distance(v(4, 5)), Fixed::from_int(5));
+    }
+
+    #[test]
+    fn distance_squared_matches_length() {
+        assert_eq!(v(3, 4).distance_squared(v(0, 0)), Fixed::from_int(25));
+        assert_eq!(v(1, 1).distance_squared(v(4, 5)), Fixed::from_int(25));
     }
 
     #[test]

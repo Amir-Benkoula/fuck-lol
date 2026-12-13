@@ -500,6 +500,29 @@ mod tests {
     }
 
     #[test]
+    fn champions_sent_to_the_same_point_stop_before_overlapping() {
+        let run = || {
+            let mut w = two_at(v(100, 500), v(500, 100));
+            let shared = v(500, 500);
+            w.step(&[(1, Command::MoveTo(shared)), (2, Command::MoveTo(shared))]);
+            for tick in 0..100 {
+                if tick > 0 {
+                    w.step(&[]);
+                }
+                let a = w.champion_of(1).unwrap().position;
+                let b = w.champion_of(2).unwrap().position;
+                assert!(a.distance_squared(b) >= Fixed::from_int(3600));
+            }
+            // Neither reaches the shared point: D6 blocks, it does not queue.
+            let (a, b) = (w.champion_of(1).unwrap(), w.champion_of(2).unwrap());
+            assert_eq!((a.position, a.move_target), (v(460, 500), Some(shared)));
+            assert_eq!((b.position, b.move_target), (v(500, 450), Some(shared)));
+            w.checksum()
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
     #[should_panic(expected = "champion radius")]
     fn a_zero_radius_is_rejected() {
         let mut c = config();

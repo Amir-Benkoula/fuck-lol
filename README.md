@@ -12,7 +12,7 @@ The monorepo is initialized. The server has its first crate, `sim-core`: determi
 |---|---|
 | Unity project in `client/` | Server Rust crates (see below) |
 | `sim-core` crate in `server/` | Message definitions in `protocol/` |
-| `protocol/`, `content/`, `infra/` folders (empty) | Game data in `content/` |
+| `protocol/`, `infra/` folders (empty), first map in `content/map/` | Game data in `content/` |
 | | Docker |
 | CI for `server/` (GitHub Actions) | |
 
@@ -83,7 +83,7 @@ The messages exchanged over the network, written once in a neutral format. A too
 
 ### `content/`
 
-Game values as text files (RON, TOML or JSON): champions, spells, creeps, jungle camps. The server reads them to compute, the client to display. The navmesh exported from the Unity scene will go in `content/map/`, because the server computes paths.
+Game values as text files (RON, TOML or JSON): champions, spells, creeps, jungle camps. The server reads them to compute, the client to display. The walkability grid exported from the Unity scene (plain text, format in `content/map/README.md`) goes in `content/map/`, because the server computes paths.
 
 `content/` is versioned with the server code: a replay must run with the values from the time of the match.
 

@@ -16,7 +16,7 @@ pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 impl World {
-    /// Fingerprint of the match's dynamic state (tick and champions), equal for equal states on every machine. `map_size` comes from the config and is not hashed.
+    /// Fingerprint of the match's dynamic state (tick and champions), equal for equal states on every machine. The map comes from the config and is not hashed.
     pub fn checksum(&self) -> u64 {
         let mut buf = Vec::new();
         buf.extend_from_slice(&self.tick.to_le_bytes());
@@ -35,6 +35,12 @@ impl World {
                     buf.extend_from_slice(&t.x.raw().to_le_bytes());
                     buf.extend_from_slice(&t.y.raw().to_le_bytes());
                 }
+            }
+            let path_len = u32::try_from(c.path.len()).expect("path length fits in u32");
+            buf.extend_from_slice(&path_len.to_le_bytes());
+            for p in &c.path {
+                buf.extend_from_slice(&p.x.raw().to_le_bytes());
+                buf.extend_from_slice(&p.y.raw().to_le_bytes());
             }
             buf.extend_from_slice(&c.speed_per_tick.raw().to_le_bytes());
         }
@@ -83,5 +89,17 @@ mod tests {
             (1, Command::MoveTo(v(100, 0))),
         ]);
         assert_eq!(a.checksum(), b.checksum());
+    }
+
+    #[test]
+    fn checksum_covers_the_waypoint_list() {
+        let mut a = World::new(&config());
+        let mut b = World::new(&config());
+        for w in [&mut a, &mut b] {
+            w.champions.get_mut(&1).unwrap().move_target = Some(v(10, 0));
+        }
+        a.champions.get_mut(&1).unwrap().path = vec![v(20, 0)];
+        b.champions.get_mut(&1).unwrap().path = vec![v(30, 0)];
+        assert_ne!(a.checksum(), b.checksum());
     }
 }

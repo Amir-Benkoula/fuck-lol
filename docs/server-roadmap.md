@@ -40,7 +40,11 @@ Exit: tests pass in debug and release, on macOS and on Linux in CI, with the sam
 - A* pathfinding with path smoothing: champions follow paths instead of straight lines.
 - Champion-to-champion collision (simple radius).
 
-Decision first: grid or navmesh. Recommendation: a grid of 64-unit cells (256 × 256 for the largest map). It is simpler, deterministic, and enough for a MOBA.
+Decision: a grid of 64-unit cells (256 × 256 for the largest map), not a navmesh. It is simpler, deterministic, and enough for a MOBA.
+
+Detailed plan: [`docs/superpowers/plans/2026-12-05-map-pathfinding-a2.md`](superpowers/plans/2026-12-05-map-pathfinding-a2.md)
+
+Exit: tests pass in debug and release on macOS and Linux, both golden scenarios are pinned, the proving-ground map parses and behaves.
 
 ### B1. Network spike (time-boxed: 2 days) (done)
 
@@ -96,4 +100,5 @@ Deliverable: a throwaway Rust prototype that sends a message over the chosen tra
 - Fixed point: own Q32.32 type in an `i64`, standard library only (A1).
 - State checksum: FNV-1a 64 over a fixed byte encoding (A1).
 - Serialization and transport (B1, closes ADR-005).
-- Map representation: grid or navmesh (A2).
+- Map representation: a grid of 64-unit cells, not a navmesh (A2).
+- Champion collision: a step that would overlap another champion is blocked, nobody is pushed (A2).
